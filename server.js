@@ -485,6 +485,7 @@ app.post('/api/auth/signup', async (req, res) => {
                 email: newUser.email,
                 role: newUser.role,
                 department: newUser.department,
+                semester: newUser.semester,
                 isApproved: newUser.is_approved
             }
         });
@@ -569,6 +570,7 @@ app.post('/api/auth/login', async (req, res) => {
                 email: user.email,
                 role: user.role,
                 department: user.department,
+                semester: user.semester,
                 isApproved: user.is_approved
             }
         });
@@ -590,7 +592,7 @@ app.get('/api/auth/verify', authenticateToken, async (req, res) => {
     try {
         const { data: user } = await supabase
             .from('users')
-            .select('id, name, email, role')
+            .select('id, name, email, role, department, semester, is_approved')
             .eq('id', req.userId)
             .single();
 
@@ -600,7 +602,15 @@ app.get('/api/auth/verify', authenticateToken, async (req, res) => {
 
         res.status(200).json({
             success: true,
-            user
+            user: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                department: user.department,
+                semester: user.semester,
+                isApproved: user.is_approved
+            }
         });
     } catch (error) {
         console.error('Token verify error:', error);
@@ -721,7 +731,12 @@ app.get('/api/user/planner', authenticateToken, async (req, res) => {
  */
 app.post('/api/user/planner', authenticateToken, async (req, res) => {
     try {
-        const { title, description, task_time } = req.body;
+        const title = String(req.body.title || '').trim();
+        const description = String(req.body.description || '').trim();
+        const task_time = String(req.body.task_time || '').trim();
+        if (!title || !task_time) {
+            return res.status(400).json({ success: false, message: 'Title and session time are required' });
+        }
         const { data, error } = await supabase
             .from('planner_tasks')
             .insert({ user_id: req.userId, title, description, task_time })
@@ -791,7 +806,10 @@ app.get('/api/user/tasks', authenticateToken, async (req, res) => {
  */
 app.post('/api/user/tasks', authenticateToken, async (req, res) => {
     try {
-        const { text } = req.body;
+        const text = String(req.body.text || '').trim();
+        if (!text) {
+            return res.status(400).json({ success: false, message: 'Task text is required' });
+        }
         const { data, error } = await supabase
             .from('todo_tasks')
             .insert({ user_id: req.userId, text })
@@ -1383,16 +1401,13 @@ Respond with JSON only in this exact format:
 
         let plan;
         try {
-            const apiKey = process.env.GEMINI_API_KEY;
-            if (apiKey) {
-                const genAI = new GoogleGenerativeAI(apiKey);
-                const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-                const result = await model.generateContent(prompt);
-                const text = result.response.text();
-                const jsonMatch = text.match(/\{[\s\S]*\}/);
-                if (jsonMatch) {
-                    plan = JSON.parse(jsonMatch[0]);
-                }
+            const { content } = await aiService.queryAIWithMetadata([
+                { role: 'user', content: prompt }
+            ], true);
+            const cleanText = String(content || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+            const jsonMatch = cleanText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+                plan = JSON.parse(jsonMatch[0]);
             }
         } catch (aiErr) {
             console.warn('AI Recovery generation fallback:', aiErr.message);
@@ -1896,6 +1911,192 @@ app.get('/api/curriculum/streams', (req, res) => {
     }
 });
 
+const ENROLLMENT_FILE = path.join(__dirname, 'data', 'course-enrollments.json');
+
+async function readLocalEnrollmentsMap() {
+    try {
+        const raw = await fsp.readFile(ENROLLMENT_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (error) {
+        if (error.code === 'ENOENT') return {};
+        throw error;
+    }
+}
+
+async function writeLocalEnrollmentsMap(map) {
+    await fsp.mkdir(path.dirname(ENROLLMENT_FILE), { recursive: true });
+    await fsp.writeFile(ENROLLMENT_FILE, JSON.stringify(map, null, 2), 'utf8');
+}
+
+async function getStudentEnrolledIds(studentId) {
+    if (!studentId) return new Set();
+    try {
+        const { data, error } = await supabase
+            .from('student_course_enrollments')
+            .select('subject_id')
+            .eq('student_id', studentId);
+        if (!error && Array.isArray(data)) {
+            return new Set(data.map(row => String(row.subject_id)));
+        }
+    } catch (_) {}
+
+    const map = await readLocalEnrollmentsMap();
+    const list = Array.isArray(map[String(studentId)]) ? map[String(studentId)] : [];
+    return new Set(list.map(String));
+}
+
+async function toggleStudentEnrollment(studentId, subject) {
+    try {
+        const { data: existing, error: checkError } = await supabase
+            .from('student_course_enrollments')
+            .select('id')
+            .eq('student_id', studentId)
+            .eq('subject_id', subject.id)
+            .maybeSingle();
+
+        if (!checkError) {
+            if (existing) {
+                const { error: delError } = await supabase
+                    .from('student_course_enrollments')
+                    .delete()
+                    .eq('student_id', studentId)
+                    .eq('subject_id', subject.id);
+                if (delError) throw delError;
+                return false;
+            }
+            const { error: insError } = await supabase
+                .from('student_course_enrollments')
+                .insert({
+                    student_id: studentId,
+                    subject_id: subject.id,
+                    semester: subject.semester,
+                    status: 'active'
+                });
+            if (insError) throw insError;
+            return true;
+        }
+    } catch (_) {}
+
+    const map = await readLocalEnrollmentsMap();
+    const key = String(studentId);
+    const current = new Set(Array.isArray(map[key]) ? map[key].map(String) : []);
+    let isEnrolled;
+    if (current.has(String(subject.id))) {
+        current.delete(String(subject.id));
+        isEnrolled = false;
+    } else {
+        current.add(String(subject.id));
+        isEnrolled = true;
+    }
+    map[key] = [...current];
+    await writeLocalEnrollmentsMap(map);
+    return isEnrolled;
+}
+
+async function getEnrichedSubjectsViaSupabase({
+    department,
+    semester,
+    curriculum_stream,
+    search,
+    enrolled_only,
+    studentId
+}) {
+    let query = supabase.from('subjects').select('*');
+    if (department && department !== 'all') query = query.eq('department', department);
+    if (semester && semester !== 'all') query = query.eq('semester', parseInt(semester, 10));
+    if (search) {
+        const cleanSearch = String(search).trim();
+        query = query.or(`name.ilike.%${cleanSearch}%,code.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`);
+    }
+
+    const { data: subjects, error } = await query.order('semester').order('code');
+    if (error) throw error;
+
+    const subjectRows = Array.isArray(subjects) ? subjects : [];
+    const subjectIds = subjectRows.map(s => s.id);
+
+    const [notesRes, facSubRes, masteryRes, enrolledIds] = await Promise.all([
+        subjectIds.length
+            ? supabase.from('notes').select('id, subject_id').eq('is_verified', true).in('subject_id', subjectIds)
+            : Promise.resolve({ data: [] }),
+        subjectIds.length
+            ? supabase.from('faculty_subjects').select('subject_id, faculty:faculty_id(id, qualifications, office_hours, photo_url, average_rating, users:user_id(name))').in('subject_id', subjectIds)
+            : Promise.resolve({ data: [] }),
+        studentId && subjectIds.length
+            ? supabase.from('student_topic_mastery').select('subject_id, mastery_level').eq('student_id', studentId).in('subject_id', subjectIds)
+            : Promise.resolve({ data: [] }),
+        getStudentEnrolledIds(studentId)
+    ]);
+
+    const notesCountMap = new Map();
+    (notesRes.data || []).forEach(n => {
+        const key = String(n.subject_id);
+        notesCountMap.set(key, (notesCountMap.get(key) || 0) + 1);
+    });
+
+    const facultyMap = new Map();
+    (facSubRes.data || []).forEach(fs => {
+        const key = String(fs.subject_id);
+        if (!facultyMap.has(key) && fs.faculty && fs.faculty.users?.name) {
+            facultyMap.set(key, {
+                id: fs.faculty.id,
+                name: fs.faculty.users.name,
+                qualifications: fs.faculty.qualifications,
+                office_hours: fs.faculty.office_hours,
+                photo_url: fs.faculty.photo_url,
+                rating: fs.faculty.average_rating || '4.80'
+            });
+        }
+    });
+
+    const masteryMap = new Map();
+    (masteryRes.data || []).forEach(m => {
+        const key = String(m.subject_id);
+        const cur = masteryMap.get(key) || { sum: 0, count: 0 };
+        cur.sum += Number(m.mastery_level || 0);
+        cur.count += 1;
+        masteryMap.set(key, cur);
+    });
+
+    let enriched = subjectRows.map(sub => {
+        const units = parseSyllabusUnits(sub.syllabus, sub.code, sub.name);
+        const masteryEntry = masteryMap.get(String(sub.id));
+        const masteryAvg = masteryEntry && masteryEntry.count > 0
+            ? Math.round(masteryEntry.sum / masteryEntry.count)
+            : null;
+        return {
+            id: sub.id,
+            code: sub.code,
+            name: sub.name,
+            department: sub.department,
+            semester: sub.semester,
+            credits: sub.credits || 3,
+            description: sub.description,
+            syllabus: sub.syllabus,
+            units_count: units.length,
+            units_summary: units.map(u => ({ unit_number: u.unit_number, title: u.title })),
+            notes_count: notesCountMap.get(String(sub.id)) || 0,
+            is_enrolled: enrolledIds.has(String(sub.id)),
+            mastery_score: masteryAvg,
+            is_gate_placement: GATE_PLACEMENT_CODES.has(sub.code),
+            faculty: facultyMap.get(String(sub.id)) || null
+        };
+    });
+
+    if (curriculum_stream === 'gate_placement') {
+        enriched = enriched.filter(s => GATE_PLACEMENT_CODES.has(s.code));
+    } else if (curriculum_stream === 'foundation_stem') {
+        enriched = enriched.filter(s => Number(s.semester) === 1 || Number(s.semester) === 2);
+    }
+
+    if (enrolled_only === 'true' && studentId) {
+        enriched = enriched.filter(s => s.is_enrolled);
+    }
+
+    return enriched;
+}
+
 /**
  * GET All Subjects with Curriculum Stream Filters, Faculty Mapping & Notes Count
  * GET /api/subjects?department=CSE&semester=4&curriculum_stream=all&search=algo&enrolled_only=false
@@ -1942,7 +2143,6 @@ app.get('/api/subjects', optionalAuthenticateToken, async (req, res) => {
 
             const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
-            // Query subjects with joined faculty, verified notes count, and student enrollment status
             const querySql = `
                 SELECT 
                     s.id,
@@ -2013,19 +2213,19 @@ app.get('/api/subjects', optionalAuthenticateToken, async (req, res) => {
             });
         }
 
-        // Graceful Supabase fallback if pgPool not active
-        let query = supabase.from('subjects').select('*');
-        if (department && department !== 'all') query = query.eq('department', department);
-        if (semester && semester !== 'all') query = query.eq('semester', parseInt(semester));
-        if (search) query = query.or(`name.ilike.%${search}%,code.ilike.%${search}%`);
-
-        const { data, error } = await query.order('semester, code');
-        if (error) throw error;
+        const enrichedSubjects = await getEnrichedSubjectsViaSupabase({
+            department,
+            semester,
+            curriculum_stream,
+            search,
+            enrolled_only,
+            studentId
+        });
 
         return res.status(200).json({
             success: true,
-            count: (data || []).length,
-            data: data || [],
+            count: enrichedSubjects.length,
+            data: enrichedSubjects,
             streams: CURRICULUM_STREAMS
         });
     } catch (error) {
@@ -2143,22 +2343,31 @@ app.get('/api/subjects/:id/curriculum', optionalAuthenticateToken, async (req, r
             });
         }
 
-        // Fallback for simple single subject query
-        const { data: subject, error: subjectError } = await supabase
-            .from('subjects')
-            .select('*')
-            .eq('id', subjectId)
-            .single();
+        // Supabase fallback for single subject curriculum deep-dive
+        const [{ data: subject, error: subjectError }, enrolledIds] = await Promise.all([
+            supabase.from('subjects').select('*').eq('id', subjectId).single(),
+            getStudentEnrolledIds(studentId)
+        ]);
 
         if (subjectError || !subject) {
             return res.status(404).json({ success: false, message: 'Subject not found' });
         }
 
-        const { data: notes } = await supabase
-            .from('notes')
-            .select('*')
-            .eq('subject_id', subjectId)
-            .eq('is_verified', true);
+        const [{ data: notes }, { data: facSub }] = await Promise.all([
+            supabase
+                .from('notes')
+                .select('id, title, type, unit, file_url, file_name, file_size, downloads, ai_summary, key_concepts, created_at')
+                .eq('subject_id', subjectId)
+                .eq('is_verified', true)
+                .order('unit', { ascending: true })
+                .order('created_at', { ascending: false }),
+            supabase
+                .from('faculty_subjects')
+                .select('faculty:faculty_id(id, bio, qualifications, office_hours, photo_url, average_rating, availability, users:user_id(name, email))')
+                .eq('subject_id', subjectId)
+                .limit(1)
+                .maybeSingle()
+        ]);
 
         const units = parseSyllabusUnits(subject.syllabus, subject.code, subject.name);
         units.forEach(u => {
@@ -2166,15 +2375,37 @@ app.get('/api/subjects/:id/curriculum', optionalAuthenticateToken, async (req, r
         });
 
         const catalog = getCourseOutcomesAndBooks(subject.code, subject.name, subject.department);
+        const facultyRow = facSub?.faculty;
 
         res.status(200).json({
             success: true,
             data: {
-                ...subject,
+                id: subject.id,
+                code: subject.code,
+                name: subject.name,
+                department: subject.department,
+                semester: subject.semester,
+                credits: subject.credits || 3,
+                regulation: catalog.regulation,
+                credits_breakdown: catalog.credits_breakdown,
+                description: subject.description,
+                is_enrolled: enrolledIds.has(String(subject.id)),
+                is_gate_placement: GATE_PLACEMENT_CODES.has(subject.code),
                 units,
                 notes_count: (notes || []).length,
                 textbooks: catalog.books,
-                course_outcomes: catalog.outcomes
+                course_outcomes: catalog.outcomes,
+                faculty: facultyRow && facultyRow.users?.name ? {
+                    id: facultyRow.id,
+                    name: facultyRow.users.name,
+                    email: facultyRow.users.email,
+                    bio: facultyRow.bio,
+                    qualifications: facultyRow.qualifications,
+                    office_hours: facultyRow.office_hours,
+                    photo_url: facultyRow.photo_url,
+                    rating: facultyRow.average_rating || '4.80',
+                    availability: facultyRow.availability || 'available'
+                } : null
             }
         });
     } catch (error) {
@@ -2193,7 +2424,43 @@ app.post('/api/subjects/:id/enroll', authenticateToken, async (req, res) => {
         const studentId = req.userId;
 
         if (!pgPool) {
-            return res.status(500).json({ success: false, message: 'Database pool not available' });
+            const { data: subject, error: subError } = await supabase
+                .from('subjects')
+                .select('id, code, name, semester, credits')
+                .eq('id', subjectId)
+                .maybeSingle();
+
+            if (subError) throw subError;
+            if (!subject) {
+                return res.status(404).json({ success: false, message: 'Subject not found' });
+            }
+
+            const isEnrolled = await toggleStudentEnrollment(studentId, subject);
+            const enrolledIds = await getStudentEnrolledIds(studentId);
+            let totalCredits = 0;
+            if (enrolledIds.size > 0) {
+                const { data: enrolledSubs } = await supabase
+                    .from('subjects')
+                    .select('id, credits')
+                    .in('id', [...enrolledIds]);
+                totalCredits = (enrolledSubs || []).reduce((sum, s) => sum + (parseInt(s.credits, 10) || 3), 0);
+            }
+
+            return res.status(200).json({
+                success: true,
+                is_enrolled: isEnrolled,
+                message: isEnrolled
+                    ? `Pinned ${subject.code} (${subject.name}) to your active semester courses!`
+                    : `Unpinned ${subject.code} from your semester courses`,
+                enrolled_count: enrolledIds.size,
+                total_credits: totalCredits,
+                subject: {
+                    id: subject.id,
+                    code: subject.code,
+                    name: subject.name,
+                    credits: subject.credits || 3
+                }
+            });
         }
 
         // Check if subject exists
@@ -2270,7 +2537,17 @@ app.get('/api/user/enrolled-courses', authenticateToken, async (req, res) => {
     try {
         const studentId = req.userId;
         if (!pgPool) {
-            return res.status(500).json({ success: false, message: 'Database pool not available' });
+            const enrolled = await getEnrichedSubjectsViaSupabase({
+                enrolled_only: 'true',
+                studentId
+            });
+            const totalCredits = enrolled.reduce((sum, r) => sum + (parseInt(r.credits, 10) || 3), 0);
+            return res.status(200).json({
+                success: true,
+                count: enrolled.length,
+                total_credits: totalCredits,
+                data: enrolled
+            });
         }
 
         const result = await pgPool.query(`
@@ -3362,11 +3639,12 @@ app.post('/api/chat', async (req, res) => {
             try {
                 const token = authHeader.split(' ')[1];
                 const decoded = jwt.verify(token, jwtSecret);
-                if (decoded && decoded.id) {
+                const chatUserId = decoded && (decoded.userId || decoded.id);
+                if (chatUserId) {
                     const [userRes, profileRes, weakRes] = await Promise.all([
-                        supabase.from('users').select('name, department, semester, role').eq('id', decoded.id).maybeSingle(),
-                        supabase.from('student_learning_profiles').select('*').eq('student_id', decoded.id).maybeSingle(),
-                        supabase.from('student_topic_mastery').select('topic_name, mastery_level').eq('student_id', decoded.id).lt('mastery_level', 60).limit(5)
+                        supabase.from('users').select('name, department, semester, role').eq('id', chatUserId).maybeSingle(),
+                        supabase.from('student_learning_profiles').select('*').eq('student_id', chatUserId).maybeSingle(),
+                        supabase.from('student_topic_mastery').select('topic_name, mastery_level').eq('student_id', chatUserId).lt('mastery_level', 60).limit(5)
                     ]);
 
                     if (userRes.data) {
@@ -3401,8 +3679,8 @@ app.post('/api/chat', async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            provider: 'google-gemini',
-            model: 'gemini-2.5-flash',
+            provider: tutorResult.provider || 'shadow-api',
+            model: tutorResult.model || process.env.SHADOW_API_MODEL || 'shadow-qwen',
             response: (tutorResult.response || '').trim() || "I'm having trouble analyzing that topic right now. Please try again.",
             speechText: (tutorResult.speechText || '').trim()
         });
@@ -3624,16 +3902,6 @@ app.delete('/api/user/class-recordings/:id', authenticateToken, async (req, res)
     }
 });
 
-
-// ==================== ERROR HANDLING ====================
-
-app.use((err, req, res, next) => {
-    console.error('Unhandled error:', err);
-    res.status(500).json({
-        success: false,
-        message: 'Internal server error'
-    });
-});
 
 // ==================== AI ANALYSIS & CHAT ROUTES ====================
 
@@ -4533,6 +4801,16 @@ app.get('/api/top-materials', async (req, res) => {
         res.status(500).json({ success: false, message: error.message });
     }
 });
+// ==================== ERROR HANDLING ====================
+
+app.use((err, req, res, next) => {
+    console.error('Unhandled error:', err);
+    res.status(500).json({
+        success: false,
+        message: 'Internal server error'
+    });
+});
+
 // ==================== SERVER STARTUP ====================
 
 const PORT = process.env.PORT || 5000;

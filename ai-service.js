@@ -132,54 +132,110 @@ async function extractTextFromFile(fileBuffer, mimeType) {
     return normalizeExtractedText(fileBuffer.toString('utf-8'));
 }
 
+function isConfiguredApiKey(value) {
+    return Boolean(value && typeof value === 'string' && value.trim() && !value.includes('placeholder') && !value.startsWith('your-'));
+}
+
 /**
- * Core query helper to call OpenRouter or Google Gemini API depending on configuration
+ * Shared helper for OpenAI-compatible chat completions endpoints (Shadow API, OpenRouter, etc.)
  */
-async function queryOpenRouter(messages, jsonMode = false) {
-    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
-    const geminiApiKey = process.env.GEMINI_API_KEY;
+async function queryOpenAICompatible({
+    providerLabel,
+    endpointUrl,
+    apiKey,
+    model,
+    messages,
+    jsonMode = false,
+    extraHeaders = {},
+    timeoutMs = 25000
+}) {
+    const payload = {
+        model,
+        messages,
+        temperature: 0.25
+    };
 
-    const useOpenRouter = openrouterApiKey && !openrouterApiKey.includes('placeholder');
+    if (jsonMode) {
+        payload.response_format = { type: 'json_object' };
+    }
 
-    if (useOpenRouter) {
-        const model = process.env.OPENROUTER_MODEL || 'meta-llama/llama-3-8b-instruct:free';
-        const payload = {
-            model: model,
-            messages: messages,
-            temperature: 0.25
-        };
+    console.log(`[AI Service] Querying ${providerLabel} (${model})...`);
+    const response = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            ...extraHeaders
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs)
+    });
 
-        if (jsonMode) {
-            payload.response_format = { type: "json_object" };
-        }
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`${providerLabel} responded with ${response.status}: ${errText}`);
+    }
 
+    const data = await response.json();
+    const content = (data.choices?.[0]?.message?.content || '').trim();
+    if (!content) {
+        throw new Error(`${providerLabel} returned an empty response.`);
+    }
+
+    return content;
+}
+
+/**
+ * Core query helper: tries Shadow API (primary), then OpenRouter, then Google Gemini as fallbacks
+ */
+async function queryAIWithMetadata(messages, jsonMode = false) {
+    const shadowApiKey = process.env.SHADOW_API_KEY;
+    const shadowBaseUrl = (process.env.SHADOW_API_BASE_URL || 'https://shadow-api.tail200b02.ts.net/v1').replace(/\/+$/, '');
+    const shadowModel = process.env.SHADOW_API_MODEL || 'shadow-qwen';
+
+    // 1. Primary: Shadow OpenAI-compatible API
+    if (isConfiguredApiKey(shadowApiKey) && shadowBaseUrl) {
         try {
-            console.log(`[AI Service] Querying OpenRouter (${model})...`);
-            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${openrouterApiKey}`,
-                    'Content-Type': 'application/json',
-                    'HTTP-Referer': 'https://github.com/Sarveshsivasankaran/Students-Notes-Manager---Notezilla',
-                    'X-Title': 'Notezilla Student Academic Repository'
-                },
-                body: JSON.stringify(payload)
+            const content = await queryOpenAICompatible({
+                providerLabel: 'Shadow API',
+                endpointUrl: `${shadowBaseUrl}/chat/completions`,
+                apiKey: shadowApiKey.trim(),
+                model: shadowModel,
+                messages,
+                jsonMode
             });
-
-            if (response.ok) {
-                const data = await response.json();
-                return data.choices?.[0]?.message?.content || '';
-            } else {
-                const errText = await response.text();
-                console.warn(`[AI Service] OpenRouter responded with ${response.status}: ${errText}. Trying Gemini fallback...`);
-            }
+            return { content, provider: 'shadow-api', model: shadowModel };
         } catch (error) {
-            console.warn('[AI Service] OpenRouter call failed. Trying Gemini fallback...', error);
+            console.warn(`[AI Service] Shadow API failed (${error.message}). Trying fallback providers...`);
         }
     }
 
-    // Fallback or Primary: Google Gemini API
-    if (geminiApiKey && !geminiApiKey.includes('placeholder')) {
+    // 2. Fallback 1: OpenRouter
+    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+    if (isConfiguredApiKey(openrouterApiKey)) {
+        const openrouterModel = process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.1-8b-instruct';
+        try {
+            const content = await queryOpenAICompatible({
+                providerLabel: 'OpenRouter',
+                endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
+                apiKey: openrouterApiKey.trim(),
+                model: openrouterModel,
+                messages,
+                jsonMode,
+                extraHeaders: {
+                    'HTTP-Referer': 'https://github.com/Sarveshsivasankaran/Students-Notes-Manager---Notezilla',
+                    'X-Title': 'Notezilla Student Academic Repository'
+                }
+            });
+            return { content, provider: 'openrouter', model: openrouterModel };
+        } catch (error) {
+            console.warn(`[AI Service] OpenRouter failed (${error.message}). Trying Gemini fallback...`);
+        }
+    }
+
+    // 3. Fallback 2: Google Gemini API
+    const geminiApiKey = process.env.GEMINI_API_KEY;
+    if (isConfiguredApiKey(geminiApiKey)) {
         const candidateModels = [
             'gemini-2.5-flash-lite',
             'gemini-2.0-flash-lite',
@@ -247,7 +303,8 @@ async function queryOpenRouter(messages, jsonMode = false) {
                 }
 
                 const data = await response.json();
-                return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                const content = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                return { content, provider: 'google-gemini', model: modelName };
             } catch (error) {
                 console.warn(`[AI Service] Gemini model ${modelName} fetch failed:`, error.message);
                 lastError = error;
@@ -257,7 +314,12 @@ async function queryOpenRouter(messages, jsonMode = false) {
         throw lastError || new Error('All Google Gemini candidate models failed.');
     }
 
-    throw new Error('No valid AI provider API key found. Please check GEMINI_API_KEY or OPENROUTER_API_KEY in your .env file.');
+    throw new Error('No valid AI provider API key found. Please check SHADOW_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY in your .env file.');
+}
+
+async function queryOpenRouter(messages, jsonMode = false) {
+    const { content } = await queryAIWithMetadata(messages, jsonMode);
+    return content;
 }
 
 /**
@@ -595,7 +657,7 @@ Current Academic Context: ${academicContextDetails}
 Student Message / Voice Input:
 ${cleanMsg}`;
 
-    const rawResponse = await queryOpenRouter([
+    const { content: rawResponse, provider, model } = await queryAIWithMetadata([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userProfile }
     ]);
@@ -608,7 +670,9 @@ ${cleanMsg}`;
 
     return {
         response: responseText,
-        speechText
+        speechText,
+        provider,
+        model
     };
 }
 
@@ -685,7 +749,7 @@ async function transcribeAudioWithWhisper(fileBuffer, mimeType = 'audio/webm') {
 
     // 3. Gemini Multimodal Audio (Native Multilingual Audio Model)
     if (geminiApiKey && !geminiApiKey.includes('placeholder')) {
-        const audioModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+        const audioModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
         const base64Audio = fileBuffer.toString('base64');
         const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim();
 
@@ -894,6 +958,7 @@ module.exports = {
     generateSelectionStudyAid,
     chatWithAadhi,
     processClassLecture,
+    queryAIWithMetadata,
 };
 
 

@@ -371,7 +371,7 @@
             <a href="student-dashboard.html" class="logo">
                 <img src="/images/notezilla-logo.png" alt="Notezilla">
             </a>
-            <div id="userDisplay" style="font-size: 14px; color: #64748b;"></div>
+            <div id="userDisplay" style="font-size: 14px; color: #94a3b8;"></div>
         </nav>
 
         <a href="javascript:history.back()" class="back-link">← Back to Previous</a>
@@ -401,8 +401,23 @@
         let noteData = null;
         let userRating = null;
 
+        function escapeHtml(value = '') {
+            return String(value).replace(/[&<>"']/g, char => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[char]));
+        }
+
         window.addEventListener('load', async () => {
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
+            let user = {};
+            try {
+                user = JSON.parse(localStorage.getItem('user') || '{}');
+            } catch (_) {
+                user = {};
+            }
             document.getElementById('userDisplay').textContent = user.name || '';
 
             if (user.role !== 'student') {
@@ -419,16 +434,20 @@
         });
 
         async function fetchNoteDetails() {
+            const header = document.getElementById('noteHeader');
             try {
                 const response = await fetch(`${API_URL}/notes/${noteId}`);
                 const data = await response.json();
 
-                if (data.success) {
+                if (data.success && data.data) {
                     noteData = data.data;
                     renderNoteHeader(noteData);
+                } else {
+                    header.innerHTML = '<div class="empty-state">Note details could not be found. <br><br><a href="student-dashboard.html" style="color: var(--primary-light); font-weight: 600;">Return to Dashboard</a></div>';
                 }
             } catch (error) {
                 console.error('Error:', error);
+                header.innerHTML = '<div class="empty-state">Unable to load note details. Please check your connection and try again.</div>';
             }
         }
 
@@ -448,13 +467,13 @@
         function renderNoteHeader(note) {
             const header = document.getElementById('noteHeader');
             header.innerHTML = `
-                <span class="note-type-badge">${note.type}</span>
-                <h1 class="note-title">${note.title}</h1>
+                <span class="note-type-badge">${escapeHtml(note.type || 'notes')}</span>
+                <h1 class="note-title">${escapeHtml(note.title || 'Untitled Note')}</h1>
                 <div class="note-meta">
-                    <span>📚 ${note.subjects?.name || 'Unknown'}</span>
-                    <span>👨‍🏫 ${note.faculty?.users?.name || 'Unknown'}</span>
-                    <span>📅 Unit ${note.unit} · Sem ${note.semester}</span>
-                    <span>📥 ${note.downloads || 0} downloads</span>
+                    <span>📚 ${escapeHtml(note.subjects?.name || 'Unknown')}</span>
+                    <span>👨‍🏫 ${escapeHtml(note.faculty?.users?.name || 'Unknown')}</span>
+                    <span>📅 Unit ${escapeHtml(note.unit || 1)} · Sem ${escapeHtml(note.semester || '-')}</span>
+                    <span>📥 ${Number(note.downloads || 0)} downloads</span>
                 </div>
                 <div class="note-actions">
                     <button class="btn btn-download" onclick="downloadNote()">

@@ -65,7 +65,7 @@
                     <a href="javascript:void(0)">
                         <i class='bx bx-bell'></i>
                         <span class="link-name">Announcements</span>
-                        <span class="badge">3</span>
+                        <span class="badge" id="navNotifBadge">3</span>
                     </a>
                 </li>
                 <li id="nav-dsa">
@@ -98,28 +98,32 @@
                 </button>
             </div>
         </aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
         <!-- Main Content -->
         <main class="main-content">
             <!-- Topbar -->
             <header class="topbar">
+                <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Open navigation menu">
+                    <i class='bx bx-menu'></i>
+                </button>
                 <div class="search-bar">
                     <i class='bx bx-search'></i>
-                    <input type="text" placeholder="Search notes by subject, department, keyword...">
-                    <div class="filter-btn"><i class='bx bx-slider-alt'></i></div>
+                    <input type="text" id="topbarSearchInput" placeholder="Search courses, notes, or faculty...">
+                    <button type="button" class="filter-btn" id="topbarFilterBtn" title="Open Curriculum Explorer filters" aria-label="Open Curriculum Explorer filters"><i class='bx bx-slider-alt'></i></button>
                 </div>
                 
                 <div class="topbar-right">
                     <div class="topbar-item">
                         <div class="action-btn notifications" id="notificationBtn">
                             <i class='bx bx-bell'></i>
-                            <span class="dot"></span>
+                            <span class="dot" id="notificationDot"></span>
                         </div>
                         <!-- Notifications Dropdown -->
                         <div class="dropdown-menu glass-panel" id="notificationDropdown">
                             <div class="dropdown-header">
                                 <h3>Notifications</h3>
-                                <span class="badge">3 New</span>
+                                <span class="badge" id="dropdownNotifBadge">3 New</span>
                             </div>
                             <div class="dropdown-content" id="notificationContent">
                                 <!-- Notifications will be rendered here dynamically -->
@@ -135,7 +139,7 @@
                             <div class="avatar" id="userAvatar">S</div>
                             <div class="user-info">
                                 <span class="name" id="userName">Student Name</span>
-                                <span class="role">Computer Science</span>
+                                <span class="role" id="userRoleSubtitle">Engineering</span>
                             </div>
                             <i class='bx bx-chevron-down'></i>
                         </div>
@@ -143,8 +147,8 @@
                         <div class="dropdown-menu glass-panel profile-dropdown" id="profileDropdown">
                             <ul class="dropdown-list">
                                 <li id="dropdown-profile-link"><i class='bx bx-user'></i> My Profile</li>
-                                <li><i class='bx bx-cog'></i> Account Settings</li>
-                                <li><i class='bx bx-help-circle'></i> Help Center</li>
+                                <li id="accountSettingsLink"><i class='bx bx-cog'></i> Account Settings</li>
+                                <li id="helpCenterLink"><i class='bx bx-help-circle'></i> Help Center</li>
                                 <li class="divider"></li>
                                 <li id="dropdownLogoutBtn" class="logout-link"><i class='bx bx-log-out'></i> Logout</li>
                             </ul>
@@ -160,7 +164,7 @@
                 <div class="welcome-banner glass-panel">
                     <div class="welcome-text">
                         <h1 id="welcomeGreeting">Welcome back, <span class="highlight">Student</span>! 👋</h1>
-                        <p>Ready to conquer your academic goals today? You have 2 assignments due and 3 new notes uploaded in your subjects.</p>
+                        <p id="welcomeSubtitle">Ready to conquer your academic goals today? Loading your tasks and study schedule...</p>
                     </div>
                     <div class="welcome-illustration">
                         <!-- Abstract shapes via CSS -->
@@ -312,7 +316,7 @@
                     <div class="bento-item todo-list glass-panel">
                         <div class="panel-header">
                             <h3><i class='bx bx-check-square'></i> Tasks & Deadlines</h3>
-                            <span class="count-badge">4 left</span>
+                            <span class="count-badge" id="tasksLeftBadge">0 left</span>
                         </div>
                         <ul class="task-list" id="taskList">
                             <!-- Tasks will be rendered dynamically -->
@@ -327,7 +331,7 @@
                     <div class="bento-item top-notes glass-panel col-span-3">
                         <div class="panel-header">
                             <h3><i class='bx bxs-bookmark-star'></i> Most Bookmarked Notes</h3>
-                            <a href="#" class="view-all">Browse All</a>
+                            <a href="javascript:void(0)" class="view-all" id="browseAllNotesLink">Browse All</a>
                         </div>
                         <div class="notes-grid" id="topRatedNotesGrid">
                             <!-- Most bookmarked notes across all users render here -->
@@ -482,7 +486,7 @@
                                     <span>Receive updates about new verified notes</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" checked>
+                                    <input type="checkbox" id="prefEmailNotifications" checked>
                                     <span class="slider round"></span>
                                 </label>
                             </div>
@@ -492,7 +496,7 @@
                                     <span>Allow other students to see your study progress</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox">
+                                    <input type="checkbox" id="prefPublicProfile">
                                     <span class="slider round"></span>
                                 </label>
                             </div>
@@ -1118,140 +1122,6 @@
                 </div>
             </div>
 
-<style>
-/* Daily DSA Premium Styling */
-.dsa-onboarding-card {
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(20px);
-    border-radius: 24px;
-    transition: all 0.3s ease;
-}
-.dsa-onboarding-card select:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 10px rgba(99, 102, 241, 0.2);
-}
-.dsa-code-editor {
-    width: 100%;
-    height: 320px;
-    background: rgba(10, 10, 15, 0.85) !important;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0 0 16px 16px;
-    padding: 16px;
-    color: #38bdf8 !important;
-    font-family: 'Fira Code', 'Consolas', 'Courier New', monospace;
-    font-size: 13px;
-    line-height: 1.6;
-    resize: vertical;
-    outline: none;
-    tab-size: 4;
-}
-.dsa-code-editor:focus {
-    border-color: var(--primary-light);
-    box-shadow: inset 0 0 10px rgba(99, 102, 241, 0.1);
-}
-.dsa-editor-header {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-bottom: none;
-    border-radius: 16px 16px 0 0;
-    padding: 12px 20px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-.dsa-code-block {
-    background: rgba(10, 10, 15, 0.5) !important;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 12px;
-    padding: 14px;
-    color: #e2e8f0;
-    font-family: 'Fira Code', 'Consolas', 'Courier New', monospace;
-    font-size: 12px;
-    overflow-x: auto;
-    margin-bottom: 15px;
-    max-height: 180px;
-}
-.dsa-run-output {
-    background: #08080c !important;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 12px;
-    padding: 15px;
-    font-family: 'Fira Code', 'Consolas', 'Courier New', monospace;
-    font-size: 12px;
-    color: #a78bfa;
-    margin-top: 15px;
-    max-height: 250px;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    box-shadow: inset 0 0 10px rgba(0,0,0,0.8);
-}
-.dsa-link-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    background: rgba(255,255,255,0.02);
-    border: 1px solid rgba(255,255,255,0.05);
-    border-radius: 12px;
-    text-decoration: none;
-    color: var(--text-main);
-    transition: all 0.2s ease;
-}
-.dsa-link-card:hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.2);
-    transform: translateY(-2px);
-}
-.dsa-link-card .platform-badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    font-weight: 800;
-    background: rgba(99, 102, 241, 0.15);
-    color: var(--primary-light);
-    padding: 4px 8px;
-    border-radius: 6px;
-}
-.dsa-link-card .link-title {
-    font-size: 12px;
-    font-weight: 600;
-    text-align: right;
-    color: var(--text-muted);
-}
-.dsa-link-card:hover .link-title {
-    color: white;
-}
-.dsa-tc-badge {
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-size: 10px;
-    font-weight: bold;
-    text-transform: uppercase;
-    display: inline-block;
-    margin-right: 8px;
-}
-.dsa-tc-badge.passed {
-    background: rgba(16, 185, 129, 0.15);
-    color: #10b981;
-    border: 1px solid rgba(16, 185, 129, 0.2);
-}
-.dsa-tc-badge.failed {
-    background: rgba(239, 68, 68, 0.15);
-    color: #ef4444;
-    border: 1px solid rgba(239, 68, 68, 0.2);
-}
-.dsa-tc-row {
-    padding: 8px 0;
-    border-bottom: 1px solid rgba(255,255,255,0.03);
-}
-.dsa-tc-row:last-child {
-    border-bottom: none;
-}
-@keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-}
-</style>
             <!-- Smart Class Recorder & AI Lecture Summarizer View (Engine 6) -->
             <div id="class-recorder-view" class="dashboard-grid view-section" style="display: none; padding-bottom: 40px;">
                 <div class="welcome-banner glass-panel" style="margin-bottom: 24px; position: relative; overflow: hidden; background: linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(99, 102, 241, 0.1)); border: 1px solid rgba(16, 185, 129, 0.3);">
@@ -1282,7 +1152,7 @@
                         </div>
 
                         <!-- Session Meta Form -->
-                        <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; margin-bottom: 24px;">
+                        <div class="cr-meta-grid">
                             <input type="text" id="crTitleInput" placeholder="Session Title (e.g. OS — Deadlocks & Banker's Algorithm)" class="glass-input" style="padding: 12px 16px; border-radius: 12px; font-size: 13px;">
                             <input type="text" id="crSubjectInput" placeholder="Subject / Code (e.g. Operating Systems / CS3401)" class="glass-input" style="padding: 12px 16px; border-radius: 12px; font-size: 13px;">
                             <select id="crClassTypeSelect" class="glass-input" style="padding: 12px 16px; border-radius: 12px; font-size: 13px; background: #0f172a; color: white;">
@@ -1322,6 +1192,23 @@
                         <p style="font-size: 12px; color: #64748b; margin: 0; text-align: center;">
                             <i class='bx bx-shield-quarter' style="color: #10b981;"></i> Recording is processed securely. The Whisper AI model auto-detects English, Tamil, Hindi, and Tanglish classroom discussions.
                         </p>
+
+                        <!-- Upload Audio or Paste Transcript Fallback -->
+                        <div class="cr-alt-upload-box">
+                            <div class="cr-alt-header">
+                                <span><i class='bx bx-upload'></i> Or upload an audio file / paste lecture transcript</span>
+                                <label for="crAudioFileInput" class="btn-glass cr-upload-audio-label">
+                                    <i class='bx bx-music'></i> Upload Audio
+                                </label>
+                                <input type="file" id="crAudioFileInput" accept="audio/*" hidden>
+                            </div>
+                            <textarea id="crManualTranscriptText" class="cr-manual-textarea" placeholder="Live speech transcript appears here while recording, or paste lecture notes/transcript to generate summary, action items & revision questions..."></textarea>
+                            <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
+                                <button type="button" id="crProcessManualBtn" class="btn-glass cr-process-manual-btn">
+                                    <i class='bx bx-sparkles'></i> Summarize Transcript
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -1346,7 +1233,7 @@
                         </div>
 
                         <!-- Search Inside Lecture Input -->
-                        <div style="position: relative; width: 340px;">
+                        <div class="cr-search-box">
                             <i class='bx bx-search' style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #10b981; font-size: 18px;"></i>
                             <input type="text" id="crSearchInput" placeholder='Search lecture (e.g., "binary search")...' class="glass-input" style="width: 100%; padding: 10px 14px 10px 42px; border-radius: 30px; font-size: 12px; border-color: rgba(16, 185, 129, 0.3);">
                         </div>
@@ -1639,7 +1526,7 @@
                 </div>
             </div>
             
-            <div class="modal-body" style="flex: 1; display: flex; padding: 0; overflow: hidden;">
+            <div class="modal-body analysis-modal-body">
                 <!-- Document Viewer -->
                 <div class="doc-viewer-container" id="docViewerContainer" style="flex: 1; background: #525659; position: relative;">
                     <iframe id="analysisFrame" style="width: 100%; height: 100%; border: none;"></iframe>
@@ -1670,6 +1557,7 @@
                         <div id="analysisResultContent" style="display: none;">
                             <h4 style="color: var(--primary-light); margin-bottom: 10px;">Summary</h4>
                             <div id="aiSummaryText" class="ai-md-body" style="font-size: 14px; margin-bottom: 24px; line-height: 1.6; color: var(--text-main);"></div>
+                            <p id="aiContextText" style="font-size: 13px; color: var(--text-muted); margin-bottom: 20px; line-height: 1.5;"></p>
                             
                             <h4 style="color: var(--primary-light); margin-bottom: 10px;">Key Concepts</h4>
                             <div id="aiKeyConcepts" style="margin-bottom: 20px;"></div>
@@ -1705,8 +1593,22 @@
     </div>
 
     <div class="timetable-lightbox" id="timetableLightbox" role="dialog" aria-modal="true" aria-label="Zoomed timetable" aria-hidden="true">
-        <img id="timetableLightboxImage" alt="Enlarged semester timetable">
+        <div class="timetable-lightbox-toolbar">
+            <span class="timetable-lightbox-title"><i class='bx bx-calendar'></i> Semester Timetable</span>
+            <div class="timetable-zoom-controls">
+                <button type="button" id="timetableZoomOut" aria-label="Zoom out"><i class='bx bx-zoom-out'></i></button>
+                <span id="timetableZoomLevel">100%</span>
+                <button type="button" id="timetableZoomIn" aria-label="Zoom in"><i class='bx bx-zoom-in'></i></button>
+                <button type="button" id="timetableZoomReset" aria-label="Reset zoom">Reset</button>
+                <button type="button" id="timetableLightboxClose" aria-label="Close zoomed timetable"><i class='bx bx-x'></i> Close</button>
+            </div>
+        </div>
+        <div class="timetable-lightbox-canvas" id="timetableLightboxCanvas">
+            <img id="timetableLightboxImage" alt="Enlarged semester timetable">
+        </div>
     </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
     <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
     <script src="/document-formatter.js"></script>

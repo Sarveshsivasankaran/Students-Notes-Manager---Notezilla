@@ -1,8 +1,10 @@
-// Initialize Socket.io
-const socket = io(window.NotezillaRuntime.socketUrl, {
-    transports: ['websocket', 'polling'],
-    withCredentials: true
-});
+// Initialize Socket.io safely (falls back cleanly if offline or CDN blocked)
+const socket = typeof io === 'function'
+    ? io(window.NotezillaRuntime.socketUrl, {
+        transports: ['websocket', 'polling'],
+        withCredentials: true
+    })
+    : null;
 
 document.addEventListener('DOMContentLoaded', () => {
     function escapeHtml(value = '') {
@@ -16,27 +18,73 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     window.escapeHtml = escapeHtml;
 
+    function showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        if (!container || !message) return;
+        const iconMap = {
+            success: 'bx-check-circle',
+            error: 'bx-error-circle',
+            warning: 'bx-error',
+            info: 'bx-info-circle'
+        };
+        const toast = document.createElement('div');
+        toast.className = `toast-item ${type}`;
+        toast.innerHTML = `<i class='bx ${iconMap[type] || iconMap.info}'></i><span>${escapeHtml(message)}</span>`;
+        container.appendChild(toast);
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(-6px)';
+            toast.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
+            setTimeout(() => toast.remove(), 220);
+        }, 3200);
+    }
+    window.showToast = showToast;
+
     let bookmarkedNoteIds = [];
     let bookmarkedNoteUrls = [];
     let bookmarkedNotesList = [];
-    // 1. Sidebar Toggle Logic
+    // 1. Sidebar Toggle Logic (Desktop collapse + Mobile drawer)
     const body = document.querySelector('body');
     const sidebar = document.querySelector('.sidebar');
     const toggleBtn = document.querySelector('#toggle-sidebar');
-    
-    // Toggle sidebar
-    if (toggleBtn) {
+    const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+    const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+
+    const closeMobileSidebar = () => {
+        if (sidebar) sidebar.classList.remove('mobile-open');
+        if (sidebarBackdrop) sidebarBackdrop.classList.remove('show');
+    };
+
+    if (toggleBtn && sidebar) {
         toggleBtn.addEventListener('click', () => {
-            sidebar.classList.toggle('close');
+            if (window.innerWidth <= 768) {
+                closeMobileSidebar();
+            } else {
+                sidebar.classList.toggle('close');
+            }
         });
+    }
+
+    if (mobileMenuBtn && sidebar) {
+        mobileMenuBtn.addEventListener('click', () => {
+            const isOpen = sidebar.classList.toggle('mobile-open');
+            if (sidebarBackdrop) sidebarBackdrop.classList.toggle('show', isOpen);
+        });
+    }
+
+    if (sidebarBackdrop) {
+        sidebarBackdrop.addEventListener('click', closeMobileSidebar);
     }
 
     // Handle responsive sidebar behavior
     const handleResize = () => {
-        if (window.innerWidth <= 768 && sidebar) {
+        if (!sidebar) return;
+        if (window.innerWidth <= 768) {
             sidebar.classList.add('close');
-        } else if (sidebar) {
+            closeMobileSidebar();
+        } else {
             sidebar.classList.remove('close');
+            closeMobileSidebar();
         }
     };
     window.addEventListener('resize', handleResize);
@@ -61,13 +109,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const userNameEl = document.getElementById('userName');
+        const userRoleSubtitleEl = document.getElementById('userRoleSubtitle');
         const userAvatarEl = document.getElementById('userAvatar');
         const welcomeGreetingEl = document.getElementById('welcomeGreeting');
         
         if (userNameEl) userNameEl.textContent = user.name || 'Student';
+        if (userRoleSubtitleEl) {
+            const dept = user.department || 'Engineering';
+            userRoleSubtitleEl.textContent = user.semester ? `${dept} · Sem ${user.semester}` : dept;
+        }
         if (userAvatarEl && user.name) userAvatarEl.textContent = user.name.charAt(0).toUpperCase();
         if (welcomeGreetingEl && user.name) {
-            welcomeGreetingEl.innerHTML = `Welcome back, <span class="highlight">${user.name.split(' ')[0]}</span>! 👋`;
+            welcomeGreetingEl.innerHTML = `Welcome back, <span class="highlight">${escapeHtml(user.name.split(' ')[0])}</span>! 👋`;
         }
 
         // Populate Profile Details
@@ -82,7 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (profileEmail) profileEmail.textContent = user.email || 'N/A';
         if (profileId) profileId.textContent = `ID: ${user.id ? user.id.substring(0, 8).toUpperCase() : 'N/A'}`;
         if (profileDept) profileDept.textContent = user.department || 'General Department';
-        if (profileSem) profileSem.textContent = user.semester ? `Semester ${user.semester}` : 'N/A';
+        if (profileSem) profileSem.textContent = user.semester ? `Semester ${user.semester}` : 'Current Semester';
         if (profileAvatarLarge && user.name) profileAvatarLarge.textContent = user.name.charAt(0).toUpperCase();
 
     } catch (e) {
@@ -91,17 +144,18 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
     }
 
-    // Connect to socket room
-    socket.emit('join', user.id);
-    socket.on('live_activity', (data) => {
-        const liveUsersEl = document.getElementById('live-users-count');
-        if (liveUsersEl) liveUsersEl.textContent = data.activeUsers;
-    });
-    socket.on('progress_synced', (data) => {
-        // Update local stats UI
-        applyProductivityStats(data);
-        updateStudyProgress();
-    });
+    // Connect to socket room safely
+    if (socket) {
+        socket.emit('join', user.id);
+        socket.on('live_activity', (data) => {
+            const liveUsersEl = document.getElementById('live-users-count');
+            if (liveUsersEl) liveUsersEl.textContent = data.activeUsers;
+        });
+        socket.on('progress_synced', (data) => {
+            applyProductivityStats(data);
+            updateStudyProgress();
+        });
+    }
 
     // Helper: API Fetch with Token
     async function apiFetch(endpoint, options = {}) {
@@ -149,31 +203,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const target = navItems[viewKey];
         if (target) {
-            if (target.view) target.view.style.display = (viewKey === 'dashboard' || viewKey === 'profile' || viewKey === 'subjects' || viewKey === 'announcements' || viewKey === 'progress' || viewKey === 'bookmarks' || viewKey === 'faculty' || viewKey === 'dsa' || viewKey === 'class-recorder') ? 'flex' : 'block';
+            if (target.view) target.view.style.display = 'flex';
             if (target.nav) target.nav.classList.add('active');
 
-            // Trigger specific renders
             if (viewKey === 'subjects') renderSubjects();
-            if (viewKey === 'announcements') renderAnnouncements();
+            if (viewKey === 'announcements') renderAnnouncements(true);
             if (viewKey === 'progress') renderProgress();
             if (viewKey === 'bookmarks') renderBookmarks();
             if (viewKey === 'faculty') renderFaculty();
+            if (viewKey === 'dsa') fetchDSA();
             if (viewKey === 'class-recorder') renderClassRecorderLibrary();
         }
         closeAllDropdowns();
+        closeMobileSidebar();
     }
-
 
     Object.keys(navItems).forEach(key => {
         if (navItems[key].nav) {
-            navItems[key].nav.addEventListener('click', () => switchView(key === 'dashboard' ? 'dashboard' : key));
+            navItems[key].nav.addEventListener('click', () => switchView(key));
         }
     });
-
-    // Special trigger for dashboard
-    if (navItems['dashboard'].nav) {
-        navItems['dashboard'].nav.addEventListener('click', () => switchView('dashboard'));
-    }
 
     const showAllNotif = document.getElementById('show-all-notif');
     if (showAllNotif) showAllNotif.addEventListener('click', () => switchView('announcements'));
@@ -181,8 +230,78 @@ document.addEventListener('DOMContentLoaded', () => {
     const dropdownProfileLink = document.getElementById('dropdown-profile-link');
     if (dropdownProfileLink) dropdownProfileLink.addEventListener('click', () => switchView('profile'));
 
+    const accountSettingsLink = document.getElementById('accountSettingsLink');
+    if (accountSettingsLink) {
+        accountSettingsLink.addEventListener('click', () => {
+            switchView('profile');
+            document.getElementById('prefEmailNotifications')?.focus();
+        });
+    }
+
+    const helpCenterLink = document.getElementById('helpCenterLink');
+    if (helpCenterLink) {
+        helpCenterLink.addEventListener('click', () => {
+            closeAllDropdowns();
+            window.openAadhiTutor({
+                mode: 'general',
+                initialPrompt: 'How can I use Notezilla features like Curriculum Explorer, Daily DSA, and Class Recorder effectively?'
+            });
+        });
+    }
+
+    const browseAllNotesLink = document.getElementById('browseAllNotesLink');
+    if (browseAllNotesLink) browseAllNotesLink.addEventListener('click', () => switchView('subjects'));
+
     const viewStudyProgressDetails = document.getElementById('viewStudyProgressDetails');
     if (viewStudyProgressDetails) viewStudyProgressDetails.addEventListener('click', () => switchView('progress'));
+
+    // Topbar search & filter wiring -> jumps to Curriculum Explorer and filters live
+    const topbarSearchInput = document.getElementById('topbarSearchInput');
+    const topbarFilterBtn = document.getElementById('topbarFilterBtn');
+    let topbarSearchTimer = null;
+    if (topbarSearchInput) {
+        topbarSearchInput.addEventListener('input', (e) => {
+            const val = e.target.value.trim();
+            clearTimeout(topbarSearchTimer);
+            topbarSearchTimer = setTimeout(() => {
+                curriculumState.searchQuery = val;
+                if (subjectSearchInput) subjectSearchInput.value = val;
+                if (val) switchView('subjects');
+            }, 300);
+        });
+        topbarSearchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                clearTimeout(topbarSearchTimer);
+                curriculumState.searchQuery = e.target.value.trim();
+                if (subjectSearchInput) subjectSearchInput.value = curriculumState.searchQuery;
+                switchView('subjects');
+            }
+        });
+    }
+    if (topbarFilterBtn) {
+        topbarFilterBtn.addEventListener('click', () => switchView('subjects'));
+    }
+
+    // Preference toggles persistence
+    const prefEmailEl = document.getElementById('prefEmailNotifications');
+    const prefPublicEl = document.getElementById('prefPublicProfile');
+    if (prefEmailEl) {
+        const storedEmail = localStorage.getItem('notezilla_pref_email');
+        if (storedEmail !== null) prefEmailEl.checked = storedEmail === 'true';
+        prefEmailEl.addEventListener('change', () => {
+            localStorage.setItem('notezilla_pref_email', String(prefEmailEl.checked));
+            showToast(prefEmailEl.checked ? 'Email notifications enabled' : 'Email notifications muted', 'info');
+        });
+    }
+    if (prefPublicEl) {
+        const storedPublic = localStorage.getItem('notezilla_pref_public');
+        if (storedPublic !== null) prefPublicEl.checked = storedPublic === 'true';
+        prefPublicEl.addEventListener('change', () => {
+            localStorage.setItem('notezilla_pref_public', String(prefPublicEl.checked));
+            showToast(prefPublicEl.checked ? 'Public study profile enabled' : 'Profile set to private', 'info');
+        });
+    }
 
     // Topbar Dropdown Toggles
     const notificationBtn = document.getElementById('notificationBtn');
@@ -387,21 +506,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 const facultyInitial = sub.faculty && sub.faculty.name ? sub.faculty.name.split(' ').filter(n => !n.startsWith('Dr.') && !n.startsWith('Prof.')).map(n => n[0]).join('').slice(0, 2) : 'AU';
 
                 card.innerHTML = `
-                    <div class="c-card-top">
+                        <div class="c-card-top">
                         <div class="c-card-badges">
                             <span class="c-dept-tag" style="background: ${theme.bg}; color: ${theme.color}; border: 1px solid ${theme.border};">
                                 ${escapeHtml(sub.department || 'ENGG')}
                             </span>
                             <span class="c-sem-tag">SEM ${sub.semester}</span>
-                            <span class="c-credits-tag">${sub.credits} CREDITS</span>
+                            <span class="c-credits-tag">${sub.credits || 3} CREDITS</span>
                             ${sub.is_gate_placement ? `<span class="c-gate-tag" title="Tested in GATE CS/IT & Tech Placements"><i class='bx bx-rocket'></i> GATE</span>` : ''}
                         </div>
-                        <button class="c-pin-btn ${sub.is_enrolled ? 'pinned' : ''}" title="${sub.is_enrolled ? 'Unpin from Semester' : 'Pin to Semester'}" onclick="event.stopPropagation(); window.toggleCourseEnrollment('${sub.id}', this)">
+                        <button class="c-pin-btn ${sub.is_enrolled ? 'pinned' : ''}" title="${sub.is_enrolled ? 'Unpin from Semester' : 'Pin to Semester'}">
                             <i class='bx ${sub.is_enrolled ? 'bxs-pin' : 'bx-pin'}'></i>
                         </button>
                     </div>
 
-                    <div class="c-card-content" onclick="window.openCurriculumModal('${sub.id}')">
+                    <div class="c-card-content">
                         <div class="c-code-row">
                             <span class="c-course-code">${escapeHtml(sub.code)}</span>
                             ${sub.mastery_score ? `<span class="c-mastery-chip"><i class='bx bx-check-shield'></i> ${sub.mastery_score}% Mastery</span>` : ''}
@@ -430,21 +549,37 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                     </div>
 
-                    <div class="c-card-footer">
+                        <div class="c-card-footer">
                         <div class="c-notes-metric">
                             <i class='bx bx-file-blank'></i>
-                            <span>${sub.notes_count} ${sub.notes_count === 1 ? 'Note' : 'Notes'}</span>
+                            <span>${Number(sub.notes_count || 0)} ${Number(sub.notes_count || 0) === 1 ? 'Note' : 'Notes'}</span>
                         </div>
                         <div class="c-card-actions">
-                            <button class="btn-glass c-action-btn c-deepdive-btn" onclick="window.openCurriculumModal('${sub.id}')">
-                                <i class='bx bx-book-open'></i> Syllabus
-                            </button>
-                            <button class="btn-gradient c-action-btn c-tutor-btn" title="Launch Aadhi AI Tutor on this course" onclick="event.stopPropagation(); window.openAadhiTutor({ mode: 'explain', subject: '${escapeHtml(sub.code)}: ${escapeHtml(sub.name)}', initialPrompt: 'I want to study ${escapeHtml(sub.code)} (${escapeHtml(sub.name)}). Can you give me a high-level syllabus breakdown and explain the most crucial unit?' })">
-                                <i class='bx bx-bot'></i> Ask Aadhi
-                            </button>
-                        </div>
+                        <button class="btn-glass c-action-btn c-deepdive-btn">
+                            <i class='bx bx-book-open'></i> Syllabus
+                        </button>
+                        <button class="btn-gradient c-action-btn c-tutor-btn" title="Launch Aadhi AI Tutor on this course">
+                            <i class='bx bx-bot'></i> Ask Aadhi
+                        </button>
                     </div>
                 `;
+                card.querySelector('.c-pin-btn')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    window.toggleCourseEnrollment(sub.id, e.currentTarget);
+                });
+                card.querySelector('.c-card-content')?.addEventListener('click', () => window.openCurriculumModal(sub.id));
+                card.querySelector('.c-deepdive-btn')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    window.openCurriculumModal(sub.id);
+                });
+                card.querySelector('.c-tutor-btn')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    window.openAadhiTutor({
+                        mode: 'explain',
+                        subject: `${sub.code}: ${sub.name}`,
+                        initialPrompt: `I want to study ${sub.code} (${sub.name}). Can you give me a high-level syllabus breakdown and explain the most crucial unit?`
+                    });
+                });
                 subjectsResultsGrid.appendChild(card);
             });
         } catch (err) {
@@ -527,7 +662,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <h4>${escapeHtml(unit.title)}</h4>
                             </div>
                             <div class="u-unit-actions">
-                                <button class="btn-gradient u-aadhi-btn" onclick="window.launchAadhiOnUnit('${escapeHtml(c.code)}', '${escapeHtml(c.name)}', ${unit.unit_number}, '${escapeHtml(unit.title)}')">
+                                <button class="btn-gradient u-aadhi-btn">
                                     <i class='bx bx-bot'></i> Ask Aadhi
                                 </button>
                                 ${downloadBtnsHtml}
@@ -537,6 +672,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="topics-pills-wrap">${topicPillsHtml}</div>
                         </div>
                     `;
+                    uCard.querySelector('.u-aadhi-btn')?.addEventListener('click', () => {
+                        window.launchAadhiOnUnit(c.code, c.name, unit.unit_number, unit.title);
+                    });
                     unitsContainer.appendChild(uCard);
                 });
             }
@@ -692,18 +830,29 @@ document.addEventListener('DOMContentLoaded', () => {
     const announcementsListFull = document.getElementById('announcements-list-full');
     const notificationContent = document.getElementById('notificationContent');
 
-    async function renderAnnouncements() {
+    async function renderAnnouncements(markRead = false) {
         const notificationsData = [
-            { icon: 'bx-file', title: 'New notes uploaded', text: `New material available for ${user.department || 'your'} students.`, time: '2 hours ago', unread: true },
-            { icon: 'bx-calendar-event', title: 'Assignment Due', text: 'Unit 4 Assignment submission is open.', time: '5 hours ago', unread: true },
+            { icon: 'bx-file', title: 'New notes uploaded', text: `New material available for ${user.department || 'your'} students.`, time: '2 hours ago', unread: !markRead },
+            { icon: 'bx-calendar-event', title: 'Assignment Due', text: 'Unit 4 Assignment submission is open.', time: '5 hours ago', unread: !markRead },
             { icon: 'bx-badge-check', title: 'Account Verified', text: 'You have full access to Rajalakshmi repository.', time: 'Yesterday', unread: false }
         ];
+
+        const unreadCount = notificationsData.filter(n => n.unread).length;
+        const navBadge = document.getElementById('navNotifBadge');
+        const dropdownBadge = document.getElementById('dropdownNotifBadge');
+        const notifDot = document.getElementById('notificationDot');
+        if (navBadge) {
+            navBadge.textContent = unreadCount;
+            navBadge.style.display = unreadCount > 0 ? 'inline-block' : 'none';
+        }
+        if (dropdownBadge) dropdownBadge.textContent = unreadCount > 0 ? `${unreadCount} New` : 'All Read';
+        if (notifDot) notifDot.style.display = unreadCount > 0 ? 'block' : 'none';
 
         if (announcementsListFull) {
             announcementsListFull.innerHTML = notificationsData.map(n => `
                 <div class="notif-item ${n.unread ? 'unread' : ''}" style="padding: 20px 24px;">
                     <div class="notif-icon"><i class='bx ${n.icon}'></i></div>
-                    <div class="notif-text"><h4>${n.title}</h4><p>${n.text}</p><span>${n.time}</span></div>
+                    <div class="notif-text"><h4>${escapeHtml(n.title)}</h4><p>${escapeHtml(n.text)}</p><span>${escapeHtml(n.time)}</span></div>
                 </div>
             `).join('');
         }
@@ -712,7 +861,7 @@ document.addEventListener('DOMContentLoaded', () => {
             notificationContent.innerHTML = notificationsData.slice(0, 3).map(n => `
                 <div class="notif-item ${n.unread ? 'unread' : ''}">
                     <div class="notif-icon"><i class='bx ${n.icon}'></i></div>
-                    <div class="notif-text"><p>${n.title}: <strong>${n.text.substring(0, 20)}...</strong></p><span>${n.time}</span></div>
+                    <div class="notif-text"><p>${escapeHtml(n.title)}: <strong>${escapeHtml(n.text.substring(0, 24))}...</strong></p><span>${escapeHtml(n.time)}</span></div>
                 </div>
             `).join('');
         }
@@ -741,7 +890,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (exists) bookmarkedNoteIds = bookmarkedNoteIds.filter(id => String(id) !== String(noteId));
             else bookmarkedNoteIds.push(noteId);
             await syncBookmarks();
-            if (bookmarksView && bookmarksView.style.display !== 'none') renderBookmarks();
+            const bookmarksViewEl = navItems['bookmarks']?.view;
+            if (bookmarksViewEl && bookmarksViewEl.style.display !== 'none') renderBookmarks();
             renderTopRatedNotes();
             return res;
         }
@@ -750,34 +900,70 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function renderBookmarks() {
         const savedGrid = document.getElementById('savedNotesGrid');
+        const recGrid = document.getElementById('recommendedNotesGrid');
         if (!savedGrid) return;
         savedGrid.innerHTML = '<div class="col-span-3" style="text-align:center; padding: 20px;"><i class="bx bx-loader-alt bx-spin"></i></div>';
-        const res = await apiFetch('/bookmarks');
+        if (recGrid) recGrid.innerHTML = '<div class="col-span-3" style="text-align:center; padding: 20px;"><i class="bx bx-loader-alt bx-spin"></i></div>';
+
+        const [res, notesRes] = await Promise.all([
+            apiFetch('/bookmarks'),
+            recGrid ? apiFetch('/notes') : Promise.resolve({ success: false })
+        ]);
+
         if (!res.success || !res.data || res.data.length === 0) {
             savedGrid.innerHTML = '<div class="col-span-3" style="text-align:center; padding: 40px; color: var(--text-muted);"><p>No bookmarked notes yet.</p></div>';
-            return;
+        } else {
+            savedGrid.innerHTML = '';
+            res.data.forEach(note => {
+                const card = document.createElement('div');
+                card.className = 'note-card';
+                card.style.cursor = 'pointer';
+                card.innerHTML = `
+                    <div class="note-icon type-pdf"><i class='bx bxs-file-pdf'></i></div>
+                    <div class="note-details"><h4>${escapeHtml(note.title || 'Untitled Note')}</h4><p>${escapeHtml(note.subject || 'Note')}</p></div>
+                    <button class="icon-btn-outline remove-bookmark" title="Remove bookmark"><i class='bx bxs-trash' style="color: #ef4444;"></i></button>
+                `;
+                card.querySelector('.remove-bookmark').onclick = (e) => {
+                    e.stopPropagation();
+                    toggleBookmark(note.noteId);
+                };
+                card.onclick = (e) => {
+                    if (e.target.closest('button')) return;
+                    localStorage.setItem('selectedNoteId', note.noteId);
+                    window.location.href = 'note-detail.html';
+                };
+                savedGrid.appendChild(card);
+            });
         }
-        savedGrid.innerHTML = '';
-        res.data.forEach(note => {
-            const card = document.createElement('div');
-            card.className = 'note-card';
-            card.style.cursor = 'pointer';
-            card.innerHTML = `
-                <div class="note-icon type-pdf"><i class='bx bxs-file-pdf'></i></div>
-                <div class="note-details"><h4>${note.title}</h4><p>${note.subject || 'Note'}</p></div>
-                <button class="icon-btn-outline remove-bookmark"><i class='bx bxs-trash' style="color: #ef4444;"></i></button>
-            `;
-            card.querySelector('.remove-bookmark').onclick = (e) => {
-                e.stopPropagation();
-                toggleBookmark(note.noteId);
-            };
-            card.onclick = (e) => {
-                if (e.target.closest('button')) return;
-                localStorage.setItem('selectedNoteId', note.noteId);
-                window.location.href = 'note-detail.html';
-            };
-            savedGrid.appendChild(card);
-        });
+
+        if (recGrid) {
+            const allNotes = (notesRes && notesRes.success && Array.isArray(notesRes.data)) ? notesRes.data : [];
+            const recommended = allNotes.filter(n => !bookmarkedNoteIds.some(id => String(id) === String(n.id))).slice(0, 6);
+            if (recommended.length === 0) {
+                recGrid.innerHTML = '<div class="col-span-3" style="text-align:center; padding: 32px; color: var(--text-muted);"><p>Browse Faculty folders or Curriculum Explorer to discover more verified study materials.</p></div>';
+            } else {
+                recGrid.innerHTML = '';
+                recommended.forEach(note => {
+                    const card = document.createElement('div');
+                    card.className = 'note-card';
+                    card.style.cursor = 'pointer';
+                    card.innerHTML = `
+                        <div class="note-icon type-pdf"><i class='bx bxs-file-pdf'></i></div>
+                        <div class="note-details"><h4>${escapeHtml(note.title || 'Study Material')}</h4><p>${escapeHtml(note.subject || 'Academic Note')} · ${Number(note.downloads || 0)} downloads</p></div>
+                        <button class="icon-btn-outline add-rec-bookmark" title="Bookmark note"><i class='bx bx-bookmark'></i></button>
+                    `;
+                    card.querySelector('.add-rec-bookmark').onclick = async (e) => {
+                        e.stopPropagation();
+                        await toggleBookmark(note.id);
+                    };
+                    card.onclick = (e) => {
+                        if (e.target.closest('button')) return;
+                        window.openNoteAnalysis(note.id, note.title, getDrivePreviewUrl(note.fileUrl), 'db', note.fileName || note.title);
+                    };
+                    recGrid.appendChild(card);
+                });
+            }
+        }
     }
 
 
@@ -1228,19 +1414,36 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
 
                     <div class="w-card-actions">
-                        <button class="w-btn-plan" onclick="window.openAIRecoveryModal('${escapeHtml(item.topic_name)}', '${escapeHtml(item.subject_name)}', ${item.mastery_level})">
+                        <button class="w-btn-plan">
                             <i class='bx bx-sparkles'></i> AI Plan
                         </button>
-                        <button class="w-btn-tutor" style="padding: 7px 12px; border-radius: 8px; background: rgba(99,102,241,0.22); border: 1px solid rgba(99,102,241,0.4); color: #c7d2fe; cursor: pointer; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;" onclick="window.openAadhiTutor({ mode: 'explain', subject: '${escapeHtml(item.subject_name)}', topic: '${escapeHtml(item.topic_name)}', initialPrompt: 'Explain ${escapeHtml(item.topic_name)} in ${escapeHtml(item.subject_name)} with an intuitive analogy.' })">
+                        <button class="w-btn-tutor" style="padding: 7px 12px; border-radius: 8px; background: rgba(99,102,241,0.22); border: 1px solid rgba(99,102,241,0.4); color: #c7d2fe; cursor: pointer; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;">
                             <i class='bx bx-microphone'></i> Voice Tutor
                         </button>
-                        <button class="w-btn-test" onclick="window.openTopicTestModal('${item.id}', '${escapeHtml(item.topic_name)}', '${escapeHtml(item.subject_name)}', ${item.mastery_level})">
+                        <button class="w-btn-test">
                             <i class='bx bx-check'></i> Test
                         </button>
                     </div>
                 </div>
             `;
         }).join('');
+        container.querySelectorAll('.weak-concept-card').forEach((cardEl, index) => {
+            const item = weakList[index];
+            cardEl.querySelector('.w-btn-plan')?.addEventListener('click', () => {
+                window.openAIRecoveryModal(item.topic_name, item.subject_name, item.mastery_level);
+            });
+            cardEl.querySelector('.w-btn-tutor')?.addEventListener('click', () => {
+                window.openAadhiTutor({
+                    mode: 'explain',
+                    subject: item.subject_name,
+                    topic: item.topic_name,
+                    initialPrompt: `Explain ${item.topic_name} in ${item.subject_name} with an intuitive analogy.`
+                });
+            });
+            cardEl.querySelector('.w-btn-test')?.addEventListener('click', () => {
+                window.openTopicTestModal(item.id, item.topic_name, item.subject_name, item.mastery_level);
+            });
+        });
     };
 
     /**
@@ -1274,13 +1477,19 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="retention-card">
                 <div class="retention-info">
                     <h4>${escapeHtml(alert.topic_name)}</h4>
-                    <p><i class='bx bx-time-five'></i> Last reviewed ${alert.days_since_review} days ago (${alert.urgency} Decay Risk)</p>
+                    <p><i class='bx bx-time-five'></i> Last reviewed ${alert.days_since_review} days ago (${escapeHtml(alert.urgency)} Decay Risk)</p>
                 </div>
-                <button class="retention-btn" onclick="window.openTopicTestModal('${alert.id}', '${escapeHtml(alert.topic_name)}', '${escapeHtml(alert.subject_name || 'Core')}', 60)">
+                <button class="retention-btn">
                     <i class='bx bx-refresh'></i> Refresh
                 </button>
             </div>
         `).join('');
+        container.querySelectorAll('.retention-btn').forEach((btn, index) => {
+            const alertItem = alerts[index];
+            btn.addEventListener('click', () => {
+                window.openTopicTestModal(alertItem.id, alertItem.topic_name, alertItem.subject_name || 'Core', 60);
+            });
+        });
     };
 
     /**
@@ -1295,7 +1504,7 @@ document.addEventListener('DOMContentLoaded', () => {
         content.innerHTML = `
             <div class="loading-spinner-box">
                 <div class="spinner"></div>
-                <p>Generating personalized recovery plan with Gemini AI...</p>
+                <p>Generating personalized recovery plan with Aadhi AI...</p>
                 <small style="color:var(--text-muted);">Formulating intuitive mental models & micro practice drills</small>
             </div>
         `;
@@ -1336,15 +1545,27 @@ document.addEventListener('DOMContentLoaded', () => {
                         ` : ''}
 
                         <div class="modal-actions-row" style="margin-top: 14px; display: flex; gap: 10px; justify-content: flex-end;">
-                            <button type="button" class="btn-gradient" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);" onclick="document.getElementById('aiRecoveryModal').style.display='none'; window.openAadhiTutor({ mode: 'explain', subject: '${escapeHtml(subjectName)}', topic: '${escapeHtml(topicName)}', initialPrompt: 'Explain ${escapeHtml(topicName)} in ${escapeHtml(subjectName)} step by step.' })">
+                            <button type="button" class="btn-gradient recovery-tutor-btn" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
                                 <i class='bx bx-microphone'></i> Study with Voice Tutor
                             </button>
-                            <button type="button" class="btn-gradient" onclick="document.getElementById('aiRecoveryModal').style.display='none'">
+                            <button type="button" class="btn-gradient recovery-done-btn">
                                 <i class='bx bx-check'></i> Got It
                             </button>
                         </div>
                     </div>
                 `;
+                content.querySelector('.recovery-tutor-btn')?.addEventListener('click', () => {
+                    modal.style.display = 'none';
+                    window.openAadhiTutor({
+                        mode: 'explain',
+                        subject: subjectName,
+                        topic: topicName,
+                        initialPrompt: `Explain ${topicName} in ${subjectName} step by step.`
+                    });
+                });
+                content.querySelector('.recovery-done-btn')?.addEventListener('click', () => {
+                    modal.style.display = 'none';
+                });
             } else {
                 content.innerHTML = `<div style="color:#f87171; padding: 20px; text-align:center;">Failed to generate recovery plan: ${escapeHtml(res.message || 'Unknown error')}</div>`;
             }
@@ -1502,7 +1723,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <label class="checkbox-container">
                     <input type="checkbox" ${t.completed ? 'checked' : ''}>
                     <span class="checkmark"></span>
-                    <span class="task-text ${t.completed ? 'completed' : ''}">${t.text}</span>
+                    <span class="task-text ${t.completed ? 'completed' : ''}">${escapeHtml(t.text)}</span>
                 </label>
                 <button class="delete-task-btn" type="button" title="Delete task"><i class='bx bx-trash'></i></button>
             `;
@@ -1528,12 +1749,13 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             taskList.appendChild(li);
         });
-        const badge = document.querySelector('.count-badge');
+        const badge = document.getElementById('tasksLeftBadge') || document.querySelector('.count-badge');
         if (badge) badge.textContent = `${left} left`;
     };
 
     const saveTasks = async () => {
         renderTasks();
+        updateStudyProgress();
         await syncProgress();
     };
 
@@ -1571,6 +1793,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (res.success) {
                     savedTasks.unshift({ id: res.data.id, text: val, completed: false });
                     renderTasks();
+                    updateStudyProgress();
                     addTaskInput.value = '';
                 }
             }
@@ -1611,11 +1834,11 @@ document.addEventListener('DOMContentLoaded', () => {
             // Removed pointerEvents none to ensure buttons remain clickable if needed
             
             div.innerHTML = `
-                <div class="time"><i class='bx bx-time-five'></i> ${item.time}</div>
+                <div class="time"><i class='bx bx-time-five'></i> ${escapeHtml(item.time)}</div>
                 <div class="content planner-content">
                     <div style="${isCompleted ? 'text-decoration: line-through;' : ''}">
-                        <h4>${item.title}</h4>
-                        <span>${item.desc}</span>
+                        <h4>${escapeHtml(item.title)}</h4>
+                        <span>${escapeHtml(item.desc || '')}</span>
                     </div>
                     <div class="planner-actions">
                         <button class="fin-btn" type="button" title="Mark complete" ${isCompleted ? 'disabled' : ''} style="color:${isCompleted ? 'var(--accent-1)' : ''}">
@@ -1657,6 +1880,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const savePlanner = async () => {
         renderPlanner();
+        updateStudyProgress();
         syncProgress();
     };
 
@@ -1677,25 +1901,45 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchPlanner();
 
     const addPlannerBtn = document.getElementById('addPlannerBtn');
-    if (addPlannerBtn) addPlannerBtn.onclick = () => plannerForm.style.display = 'block';
+    if (addPlannerBtn) {
+        addPlannerBtn.onclick = () => {
+            plannerForm.style.display = 'block';
+            const timeEl = document.getElementById('plannerTime');
+            if (timeEl && !timeEl.value) {
+                const now = new Date();
+                now.setHours(now.getHours() + 1, 0, 0, 0);
+                timeEl.value = `${String(now.getHours()).padStart(2, '0')}:00`;
+            }
+            document.getElementById('plannerTitle')?.focus();
+        };
+    }
     const cancelPlannerBtn = document.getElementById('cancelPlannerBtn');
     if (cancelPlannerBtn) cancelPlannerBtn.onclick = () => plannerForm.style.display = 'none';
     const savePlannerBtn = document.getElementById('savePlannerBtn');
     if (savePlannerBtn) {
         savePlannerBtn.onclick = async () => {
-            const t = document.getElementById('plannerTime').value;
-            const h = document.getElementById('plannerTitle').value;
-            const d = document.getElementById('plannerDesc').value;
-            if (t && h) {
-                const res = await apiFetch('/user/planner', {
-                    method: 'POST',
-                    body: JSON.stringify({ title: h, description: d, task_time: t })
-                });
-                if (res.success) {
-                    savedPlannerItems.push({ id: res.data.id, time: t, title: h, desc: d, completed: false });
-                    savePlanner();
-                    plannerForm.style.display = 'none';
-                }
+            const timeInput = document.getElementById('plannerTime');
+            const titleInput = document.getElementById('plannerTitle');
+            const descInput = document.getElementById('plannerDesc');
+            const t = timeInput.value.trim();
+            const h = titleInput.value.trim();
+            const d = descInput.value.trim();
+            if (!t || !h) {
+                showToast('Please enter a session time and title.', 'warning');
+                return;
+            }
+            const res = await apiFetch('/user/planner', {
+                method: 'POST',
+                body: JSON.stringify({ title: h, description: d, task_time: t })
+            });
+            if (res.success) {
+                savedPlannerItems.push({ id: res.data.id, time: t, title: h, desc: d, completed: false });
+                savePlanner();
+                titleInput.value = '';
+                descInput.value = '';
+                plannerForm.style.display = 'none';
+            } else {
+                showToast(res.message || 'Unable to save session', 'error');
             }
         };
     }
@@ -2183,6 +2427,20 @@ document.addEventListener('DOMContentLoaded', () => {
     if (chatInput) chatInput.onkeypress = (e) => { if (e.key === 'Enter') handleSendMessage(); };
 
     // Global Window Access API for Contextual Tutoring from Notes & Diagnostics
+    const updateTutorMode = (mode = 'explain') => {
+        const validModes = ['explain', 'socratic', 'exam_drill', 'general'];
+        activeTutorMode = validModes.includes(mode) ? mode : 'explain';
+        if (aadhiModeBadge) {
+            const labels = {
+                explain: 'Explain Mode',
+                socratic: 'Socratic Mode',
+                exam_drill: 'Exam Drill',
+                general: 'General Tutor'
+            };
+            aadhiModeBadge.textContent = labels[activeTutorMode];
+        }
+    };
+
     window.openAadhiTutor = (options = {}) => {
         const { mode, subject, note, topic, initialPrompt } = options;
         if (mode) updateTutorMode(mode);
@@ -2247,6 +2505,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (completedVal) completedVal.textContent = totalCompleted;
         if (inProgressVal) inProgressVal.textContent = plannerTotal - plannerCompleted;
         if (todoVal) todoVal.textContent = totalTasks - compTasks;
+
+        const goalBar = document.getElementById('goalProgressBar');
+        const goalText = document.getElementById('goalPercentageText');
+        if (goalBar) goalBar.style.width = `${percentage}%`;
+        if (goalText) goalText.textContent = `${percentage}%`;
+
+        const welcomeSubtitle = document.getElementById('welcomeSubtitle');
+        if (welcomeSubtitle) {
+            const pendingTasks = totalTasks - compTasks;
+            const upcomingSessions = plannerTotal - plannerCompleted;
+            welcomeSubtitle.textContent = totalItems > 0
+                ? `You have ${pendingTasks} pending task${pendingTasks === 1 ? '' : 's'} and ${upcomingSessions} planned study session${upcomingSessions === 1 ? '' : 's'} today (${percentage}% complete).`
+                : 'Ready to conquer your academic goals today? Add a study session or explore your department notes below.';
+        }
 
         // Milestones
         const milestones = [
@@ -2526,340 +2798,6 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
         card.onclick = onClick;
         return card;
-    }
-
-    async function loadFacultyNotes(facultyId) {
-        const res = await apiFetch(`/faculty/${facultyId}/notes`);
-        return res.success && Array.isArray(res.data) ? res.data : [];
-    }
-
-    function closeFacultyPreviewPanel() {
-        if (facultyFilePreviewPanel) facultyFilePreviewPanel.style.display = 'none';
-        if (facultyFilePreviewFrame) facultyFilePreviewFrame.src = '';
-    }
-
-    async function renderFacultyRepository(facultyList = []) {
-        if (!facultyRepoGrid) return;
-        closeFacultyPreviewPanel();
-        renderRepoBreadcrumbs([{ label: 'Faculty Folders', onClick: () => renderFacultyRepository(facultyList) }]);
-        facultyRepoGrid.innerHTML = '';
-
-        if (facultyList.length === 0) {
-            facultyRepoGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px; color:var(--text-muted);">No faculty folders found.</div>';
-            return;
-        }
-
-        facultyList.forEach(fac => {
-            facultyRepoGrid.appendChild(renderFolderCard({
-                tag: fac.department || 'Faculty',
-                icon: 'bx-folder',
-                code: fac.name ? fac.name.charAt(0).toUpperCase() : 'F',
-                name: fac.name || 'Faculty Folder',
-                meta: 'Open mapped subjects',
-                onClick: () => renderFacultySubjectsFolder(fac, facultyList)
-            }));
-        });
-    }
-
-    async function renderFacultySubjectsFolder(faculty, facultyList) {
-        if (!facultyRepoGrid) return;
-        closeFacultyPreviewPanel();
-        renderRepoBreadcrumbs([
-            { label: 'Faculty Folders', onClick: () => renderFacultyRepository(facultyList) },
-            { label: faculty.name || 'Faculty', onClick: () => renderFacultySubjectsFolder(faculty, facultyList) }
-        ]);
-        facultyRepoGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:24px;"><i class="bx bx-loader-alt bx-spin" style="font-size:28px;"></i></div>';
-
-        const notes = await loadFacultyNotes(faculty.id);
-        const subjectMap = {};
-        notes.forEach(note => {
-            const subId = note.subject_id || note.subjectId || note.subject || 'unknown-subject';
-            if (!subjectMap[subId]) {
-                subjectMap[subId] = {
-                    id: subId,
-                    name: note.subjects?.name || note.subject || 'Unknown Subject',
-                    code: note.subjects?.code || note.subjectCode || '',
-                    notes: []
-                };
-            }
-            subjectMap[subId].notes.push(note);
-        });
-
-        const subjects = Object.values(subjectMap);
-        facultyRepoGrid.innerHTML = '';
-        if (subjects.length === 0) {
-            facultyRepoGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px; color:var(--text-muted);">No mapped subject folders found.</div>';
-            return;
-        }
-
-        subjects.forEach(subject => {
-            facultyRepoGrid.appendChild(renderFolderCard({
-                tag: faculty.name || 'Faculty',
-                icon: 'bx-book-open',
-                code: subject.code || 'SUB',
-                name: subject.name,
-                meta: `${subject.notes.length} material${subject.notes.length === 1 ? '' : 's'}`,
-                onClick: () => renderSubjectUnitFolders(faculty, facultyList, subject, subjects)
-            }));
-        });
-    }
-
-    function renderSubjectUnitFolders(faculty, facultyList, subject, subjects) {
-        if (!facultyRepoGrid) return;
-        closeFacultyPreviewPanel();
-        renderRepoBreadcrumbs([
-            { label: 'Faculty Folders', onClick: () => renderFacultyRepository(facultyList) },
-            { label: faculty.name || 'Faculty', onClick: () => renderFacultySubjectsFolder(faculty, facultyList) },
-            { label: subject.name, onClick: () => renderSubjectUnitFolders(faculty, facultyList, subject, subjects) }
-        ]);
-
-        const unitMap = {};
-        subject.notes.forEach(note => {
-            const unit = note.unit || 'General';
-            if (!unitMap[unit]) unitMap[unit] = [];
-            unitMap[unit].push(note);
-        });
-
-        facultyRepoGrid.innerHTML = '';
-        Object.keys(unitMap).sort().forEach(unit => {
-            facultyRepoGrid.appendChild(renderFolderCard({
-                tag: subject.code || 'Subject',
-                icon: 'bx-folder-open',
-                code: unit === 'General' ? 'GEN' : `U${unit}`,
-                name: unit === 'General' ? 'General Materials' : `Unit ${unit}`,
-                meta: `${unitMap[unit].length} file${unitMap[unit].length === 1 ? '' : 's'}`,
-                onClick: () => renderUnitFiles(faculty, facultyList, subject, subjects, unit, unitMap[unit])
-            }));
-        });
-    }
-
-    function renderUnitFiles(faculty, facultyList, subject, subjects, unit, notes) {
-        if (!facultyRepoGrid) return;
-        renderRepoBreadcrumbs([
-            { label: 'Faculty Folders', onClick: () => renderFacultyRepository(facultyList) },
-            { label: faculty.name || 'Faculty', onClick: () => renderFacultySubjectsFolder(faculty, facultyList) },
-            { label: subject.name, onClick: () => renderSubjectUnitFolders(faculty, facultyList, subject, subjects) },
-            { label: unit === 'General' ? 'General' : `Unit ${unit}`, onClick: () => renderUnitFiles(faculty, facultyList, subject, subjects, unit, notes) }
-        ]);
-
-        facultyRepoGrid.innerHTML = '';
-        notes.forEach(note => {
-            const file = document.createElement('div');
-            file.className = 'repo-file-card';
-            file.innerHTML = `
-                <div class="repo-file-icon"><i class='bx ${note.type === 'ppt' ? 'bxs-slideshow' : 'bxs-file'}'></i></div>
-                <div class="repo-file-info">
-                    <h4>${escapeHtml(note.title || getNoteFileName(note))}</h4>
-                    <p>${escapeHtml(getNoteFileName(note))}</p>
-                </div>
-            `;
-            file.onclick = () => {
-                apiFetch(`/notes/${note.id}/download`, { method: 'POST' });
-                logProgress('note', note.title || getNoteFileName(note), `Subject: ${subject.name}`);
-                openFilePreview(note, 'faculty');
-            };
-            facultyRepoGrid.appendChild(file);
-        });
-    }
-
-    async function renderFaculty() {
-        if (!facultyResultsGrid) return;
-        facultyResultsGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center;"><i class="bx bx-loader-alt bx-spin" style="font-size:32px;"></i></div>';
-        const res = await apiFetch('/faculty');
-        if (res.success && res.data) {
-            facultyResultsGrid.innerHTML = '';
-            renderFacultyRepository(res.data);
-            res.data.forEach(fac => {
-                const color = ["#6366f1", "#8b5cf6", "#ec4899", "#f59e0b"][Math.floor(Math.random() * 4)];
-                const card = document.createElement('div');
-                card.className = 'note-card';
-                card.innerHTML = `
-                    <div class="note-icon" style="background:${color}22; color:${color}; font-weight:bold;">${fac.name[0]}</div>
-                    <div class="note-details"><h4>${fac.name}</h4><p>${fac.department || 'Faculty Member'}</p></div>
-                    <button class="icon-btn-outline view-faculty-btn"><i class='bx bx-user'></i></button>
-                `;
-                card.querySelector('.view-faculty-btn').onclick = () => openFacultyModal(fac);
-                card.onclick = (e) => {
-                    if (!e.target.closest('button')) openFacultyModal(fac);
-                };
-                facultyResultsGrid.appendChild(card);
-            });
-        }
-    }
-
-    async function openFacultyModal(faculty) {
-        if (!facultyModal) return;
-
-        // Reset views
-        modalSubjectsView.style.display = 'block';
-        modalNotesView.style.display = 'none';
-
-        // Populate basic info
-        document.getElementById('modalFacultyName').textContent = faculty.name;
-        document.getElementById('modalFacultyDept').textContent = faculty.department || 'Rajalakshmi Engineering College';
-        document.getElementById('modalFacultyAvatar').textContent = faculty.name[0];
-
-        // Fetch notes to get subjects
-        const modalSubjectsList = document.getElementById('modalSubjectsList');
-        modalSubjectsList.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px;"><i class="bx bx-loader-alt bx-spin" style="font-size:24px;"></i></div>';
-        
-        facultyModal.classList.add('show');
-
-        try {
-            const res = await apiFetch(`/faculty/${faculty.id}/notes`);
-            if (res.success && res.data) {
-                const notes = res.data;
-                // Group by subject
-                const subjectMap = {};
-                notes.forEach(note => {
-                    const subId = note.subject_id || note.subjectId || note.subject || 'unknown-subject';
-                    if (!subjectMap[subId]) {
-                        subjectMap[subId] = {
-                            id: subId,
-                            name: note.subjects?.name || note.subject || 'Unknown Subject',
-                            code: note.subjects?.code || note.subjectCode || '',
-                            notes: []
-                        };
-                    }
-                    subjectMap[subId].notes.push(note);
-                });
-
-                const subjects = Object.values(subjectMap);
-                if (subjects.length === 0) {
-                    modalSubjectsList.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px; color:var(--text-muted);">No subjects found for this faculty.</div>';
-                } else {
-                    modalSubjectsList.innerHTML = '';
-                    subjects.forEach(sub => {
-                        const subCard = document.createElement('div');
-                        subCard.className = 'modal-subject-card';
-                        subCard.innerHTML = `
-                            <h4>${sub.name}</h4>
-                            <span>${sub.code} • ${sub.notes.length} Materials</span>
-                        `;
-                        subCard.onclick = () => showSubjectNotes(sub);
-                        modalSubjectsList.appendChild(subCard);
-                    });
-                }
-            }
-        } catch (error) {
-            console.error("Modal fetch error", error);
-            modalSubjectsList.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px; color:#ef4444;">Failed to load subjects.</div>';
-        }
-    }
-
-    function showSubjectNotes(subject) {
-        modalSubjectsView.style.display = 'none';
-        modalNotesView.style.display = 'block';
-        document.getElementById('modalSelectedSubjectTitle').textContent = subject.name;
-
-        const container = document.getElementById('modalUnitsContainer');
-        container.innerHTML = '';
-
-        // Group by Unit
-        const unitMap = {};
-        subject.notes.forEach(note => {
-            const unit = note.unit || 1;
-            if (!unitMap[unit]) unitMap[unit] = [];
-            unitMap[unit].push(note);
-        });
-
-        const units = Object.keys(unitMap).sort();
-        units.forEach(unit => {
-            const section = document.createElement('div');
-            section.className = 'unit-section';
-            section.innerHTML = `
-                <div class="unit-header">UNIT ${unit}</div>
-                <div class="modal-notes-list">
-                    ${unitMap[unit].map(note => `
-                        <div class="modal-note-item" data-id="${note.id}">
-                            <div class="note-item-info">
-                                <i class='bx ${note.type === 'ppt' ? 'bxs-slideshow' : 'bxs-file-pdf'}'></i>
-                                <h5>${note.title}</h5>
-                            </div>
-                            <div class="modal-note-actions">
-                                <button class="icon-btn-outline preview-note" data-id="${note.id}" title="Preview Note"><i class='bx bx-show'></i></button>
-                                <button class="icon-btn-outline download-note" data-url="${getNoteFileUrl(note)}" data-id="${note.id}" data-title="${escapeHtml(note.title)}" data-subject="${escapeHtml(subject.name)}" title="Download Note"><i class='bx bx-download'></i></button>
-                                <button class="icon-btn-outline view-note-details" data-id="${note.id}" title="View Details & Ratings"><i class='bx bx-info-circle'></i></button>
-                                <button class="icon-btn-outline toggle-bookmark-btn" data-id="${note.id}" title="Bookmark note"><i class='bx ${bookmarkedNoteIds.includes(note.id) ? 'bxs-bookmark-star' : 'bx-bookmark'}'></i></button>
-                            </div>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
-            container.appendChild(section);
-        });
-
-        // Add preview, download, details and bookmark functionality to modal notes
-        container.querySelectorAll('.modal-note-item').forEach(item => {
-            item.onclick = (e) => {
-                if (e.target.closest('button')) return;
-                const noteId = item.getAttribute('data-id');
-                const note = subject.notes.find(entry => String(entry.id) === String(noteId));
-                if (!note) return;
-                apiFetch(`/notes/${note.id}/download`, { method: 'POST' });
-                logProgress('note', note.title || getNoteFileName(note), `Subject: ${subject.name}`);
-                openFilePreview(note, 'modal');
-            };
-        });
-
-        container.querySelectorAll('.preview-note').forEach(btn => {
-            btn.onclick = (e) => {
-                e.stopPropagation();
-                const noteId = btn.getAttribute('data-id');
-                const note = subject.notes.find(item => String(item.id) === String(noteId));
-                if (!note) return;
-                apiFetch(`/notes/${note.id}/download`, { method: 'POST' });
-                logProgress('note', note.title || getNoteFileName(note), `Subject: ${subject.name}`);
-                openFilePreview(note, 'modal');
-            };
-        });
-
-        container.querySelectorAll('.download-note').forEach(btn => {
-            btn.onclick = (e) => {
-                e.stopPropagation();
-                const url = btn.getAttribute('data-url');
-                const id = btn.getAttribute('data-id');
-                const name = btn.getAttribute('data-title');
-                const sub = btn.getAttribute('data-subject');
-                
-                apiFetch(`/notes/${id}/download`, { method: 'POST' });
-                logProgress('note', name, `Subject: ${sub}`);
-                if (url) window.open(url, '_blank');
-                else alert('File URL not available');
-            };
-        });
-
-        container.querySelectorAll('.view-note-details').forEach(btn => {
-            btn.onclick = (e) => {
-                e.stopPropagation();
-                const id = btn.getAttribute('data-id');
-                localStorage.setItem('selectedNoteId', id);
-                window.location.href = 'note-detail.html';
-            };
-        });
-
-        container.querySelectorAll('.toggle-bookmark-btn').forEach(btn => {
-            const id = btn.getAttribute('data-id');
-            const icon = btn.querySelector('i');
-            
-            // Set initial style
-            if (bookmarkedNoteIds.includes(id)) {
-                icon.className = 'bx bxs-bookmark-star';
-                icon.style.color = '#fbbf24';
-            }
-            
-            btn.onclick = async (e) => {
-                e.stopPropagation();
-                await toggleBookmark(id);
-                if (bookmarkedNoteIds.includes(id)) {
-                    icon.className = 'bx bxs-bookmark-star';
-                    icon.style.color = '#fbbf24';
-                } else {
-                    icon.className = 'bx bx-bookmark';
-                    icon.style.color = '';
-                }
-            };
-        });
     }
 
     function pluralize(count, singular, plural = `${singular}s`) {
@@ -3653,12 +3591,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // Render external practice links
         const linksWrap = document.getElementById('dsa-external-links');
         if (linksWrap && data.external_links) {
-            linksWrap.innerHTML = data.external_links.map(link => `
-                <a href="${link.url}" target="_blank" class="dsa-link-card">
-                    <span class="platform-badge">${link.platform}</span>
-                    <span class="link-title">${link.title}</span>
-                </a>
-            `).join('');
+            linksWrap.innerHTML = data.external_links.map(link => {
+                const safeHref = /^https?:\/\//i.test(String(link.url || '')) ? escapeHtml(link.url) : '#';
+                return `
+                    <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="dsa-link-card">
+                        <span class="platform-badge">${escapeHtml(link.platform || 'Link')}</span>
+                        <span class="link-title">${escapeHtml(link.title || 'Practice Problem')}</span>
+                    </a>
+                `;
+            }).join('');
         }
         
         // Reset output console
@@ -4127,6 +4068,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (noteAnalysisModal) noteAnalysisModal.classList.add('show');
         if (textSelectionActions) textSelectionActions.classList.remove('show');
+        if (typeof activateAnalysisTab === 'function') activateAnalysisTab('summary');
         updateAnalysisBookmarkButton();
 
         const looksLikePdf = /\.pdf(?:$|[?#])/i.test(currentNoteFileName) || /\.pdf(?:$|[?#])/i.test(url);
@@ -4238,19 +4180,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const conceptsEl = document.getElementById('aiKeyConcepts');
                 if (conceptsEl) {
                     if (res.data.keyConcepts && res.data.keyConcepts.length > 0) {
-                        conceptsEl.innerHTML = `<ul style="list-style-type: disc; padding-left: 20px; color: var(--text-main); font-size: 13.5px; line-height: 1.7;">` + 
-                            res.data.keyConcepts.map(c => `<li style="margin-bottom: 8px;"><strong>${c}</strong></li>`).join('') + 
+                        conceptsEl.innerHTML = `<ul style="list-style-type: disc; padding-left: 20px; color: var(--text-main); font-size: 13.5px; line-height: 1.7;">` +
+                            res.data.keyConcepts.map(c => `<li style="margin-bottom: 8px;"><strong>${escapeHtml(c)}</strong></li>`).join('') +
                             `</ul>`;
                     } else {
                         conceptsEl.innerHTML = '<span style="color: var(--text-muted); font-size: 13px;">No key concepts identified.</span>';
                     }
                 }
             } else {
-                alert('Analysis failed: ' + (res.message || 'Unknown error'));
+                const errMsg = (res && res.message) ? res.message : 'Analysis failed. Please try again later.';
+                showToast(errMsg, 'error');
                 const placeholder = document.querySelector('.placeholder-text');
                 if (placeholder) {
                     placeholder.style.display = 'block';
-                    placeholder.innerHTML = `<i class='bx bx-error-circle' style="font-size: 48px; color: #ef4444; opacity: 0.8;"></i><p style="color: #ef4444; margin-top: 10px;">${res.message || 'Analysis failed. Please try again later.'}</p>`;
+                    placeholder.innerHTML = `<i class='bx bx-error-circle' style="font-size: 48px; color: #ef4444; opacity: 0.8;"></i><p style="color: #ef4444; margin-top: 10px;">${escapeHtml(errMsg)}</p>`;
                 }
             }
         };
@@ -4600,7 +4543,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Build Audio Blob from crAudioChunks
         let audioBlob = null;
         if (crAudioChunks && crAudioChunks.length > 0) {
-            const mimeType = crMediaRecorder.mimeType || 'audio/webm';
+            const mimeType = (crMediaRecorder && crMediaRecorder.mimeType) || 'audio/webm';
             audioBlob = new Blob(crAudioChunks, { type: mimeType });
         }
 
@@ -4612,6 +4555,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (crStartRecordBtn) crStartRecordBtn.addEventListener('click', startClassRecording);
     if (crStopRecordBtn) crStopRecordBtn.addEventListener('click', stopClassRecording);
+    if (crAudioFileInput) {
+        crAudioFileInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const transcriptOverride = crManualTranscriptText ? crManualTranscriptText.value.trim() : '';
+            await processLectureRecording(file, transcriptOverride, 0);
+            crAudioFileInput.value = '';
+        });
+    }
+    if (crProcessManualBtn) {
+        crProcessManualBtn.addEventListener('click', async () => {
+            const transcriptText = crManualTranscriptText ? crManualTranscriptText.value.trim() : '';
+            if (!transcriptText) {
+                showToast('Paste a lecture transcript or upload an audio file first.', 'warning');
+                return;
+            }
+            await processLectureRecording(null, transcriptText, 0);
+        });
+    }
 
     // Process Recorded Audio Blob or Transcript with Whisper AI Backend API
     const processLectureRecording = async (audioBlob = null, transcriptText = '', durationSec = 0) => {
@@ -4719,7 +4681,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 crActionItemsList.innerHTML = `<div style="color: var(--text-muted); font-size: 13px;">No explicit action items or homework extracted from this session.</div>`;
             } else {
                 crActionItemsList.innerHTML = actionItems.map((item, idx) => `
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; gap: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; gap: 12px; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <span class="badge" style="background: rgba(99,102,241,0.2); color: #818cf8; text-transform: uppercase;">${escapeHtml(item.type || 'TASK')}</span>
                             <div>
@@ -4727,11 +4689,20 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <p style="font-size: 12px; color: var(--text-muted); margin: 0;">Due: ${escapeHtml(item.dueDate || 'Soon')} &bull; ${escapeHtml(item.details || '')}</p>
                             </div>
                         </div>
-                        <button class="btn-gradient" style="padding: 8px 14px; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap;" onclick="window.addActionItemToPlanner('${escapeHtml(item.title)}', '${escapeHtml(item.dueDate || '')}', '${escapeHtml(item.details || '')}')">
+                        <button type="button" class="btn-gradient add-action-planner-btn" data-index="${idx}" style="padding: 8px 14px; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap;">
                             <i class='bx bx-plus-circle'></i> Add to Planner
                         </button>
                     </div>
                 `).join('');
+                crActionItemsList.querySelectorAll('.add-action-planner-btn').forEach((btn) => {
+                    btn.onclick = () => {
+                        const idx = Number(btn.getAttribute('data-index'));
+                        const item = actionItems[idx];
+                        if (item) {
+                            window.addActionItemToPlanner(item.title || 'Class Task', item.dueDate || '', item.details || '');
+                        }
+                    };
+                });
             }
         }
 
@@ -4794,7 +4765,8 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             if (res && res.success) {
                 showToast(`Added "${title}" to your Planner!`, 'success');
-                renderPlanner();
+                await fetchPlanner();
+                updateStudyProgress();
             } else {
                 showToast('Failed to add action item to Planner', 'error');
             }
@@ -4898,16 +4870,22 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <p style="font-size: 12px; color: #cbd5e1; line-height: 1.5; margin: 0 0 14px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(item.summary || 'Recorded class session.')}</p>
                             </div>
                             <div style="display: flex; gap: 8px;">
-                                <button class="btn-gradient" style="flex: 1; padding: 8px 12px; border-radius: 8px; font-size: 11px; font-weight: 600;" onclick="window.openSavedLectureSession('${item.id}')">
+                                <button type="button" class="btn-gradient open-saved-session-btn" data-id="${escapeHtml(item.id)}" style="flex: 1; padding: 8px 12px; border-radius: 8px; font-size: 11px; font-weight: 600;">
                                     <i class='bx bx-book-open'></i> Open Session
                                 </button>
-                                <button class="btn-glass" style="padding: 8px 10px; border-radius: 8px; color: #ef4444;" onclick="window.deleteClassRecordingSession('${item.id}')" title="Delete session">
+                                <button type="button" class="btn-glass delete-saved-session-btn" data-id="${escapeHtml(item.id)}" style="padding: 8px 10px; border-radius: 8px; color: #ef4444;" title="Delete session">
                                     <i class='bx bx-trash'></i>
                                 </button>
                             </div>
                         </div>
                     `;
                 }).join('');
+                crSavedGrid.querySelectorAll('.open-saved-session-btn').forEach((btn) => {
+                    btn.onclick = () => window.openSavedLectureSession(btn.getAttribute('data-id'));
+                });
+                crSavedGrid.querySelectorAll('.delete-saved-session-btn').forEach((btn) => {
+                    btn.onclick = () => window.deleteClassRecordingSession(btn.getAttribute('data-id'));
+                });
             }
         } catch (err) {
             console.error('Fetch saved recordings error:', err);
@@ -4962,12 +4940,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const hash = window.location.hash.substring(1);
     if (hash && navItems[hash]) {
         switchView(hash);
-        if (hash === 'dsa') fetchDSA();
     } else {
         switchView('dashboard');
-    }
-
-    if (navItems['dsa'].nav) {
-        navItems['dsa'].nav.addEventListener('click', fetchDSA);
     }
 });

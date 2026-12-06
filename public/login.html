@@ -230,20 +230,40 @@
         }
 
         @media (max-width: 480px) {
-            .container {
-                padding: 30px 20px;
-                border: none;
-                border-radius: 0;
-            }
-
             body {
-                padding: 0;
-                display: block;
+                padding: 16px;
+                min-height: 100dvh;
+                display: flex;
+                align-items: center;
+                justify-content: center;
             }
 
-            .header h1 {
-                font-size: 28px;
+            .container {
+                padding: 24px 20px;
+                border-radius: 18px;
+                border: 1px solid rgba(255, 255, 255, 0.1);
             }
+
+            .title {
+                font-size: 22px;
+            }
+        }
+
+        .back-home {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            color: rgba(255, 255, 255, 0.6);
+            text-decoration: none;
+            font-size: 12px;
+            margin-top: 14px;
+            justify-content: center;
+            width: 100%;
+            transition: color 0.2s;
+        }
+
+        .back-home:hover {
+            color: #fff;
         }
     </style>
 </head>
@@ -259,7 +279,7 @@
         <div class="header">
             <div class="logo-section">
                 <a href="index.html">
-                    <img src="/images/notezilla-logo.png" alt="Notezilla" style="width:190px; filter: brightness(0) invert(1);">
+                    <img src="/images/notezilla-logo.png" alt="Notezilla" style="width:160px; height:auto; filter: brightness(0) invert(1);">
                 </a>
             </div>
             <h1 class="title">Login</h1>
@@ -290,6 +310,7 @@
         <div class="signup-link">
             Don't have an account? <a href="signup.html">Sign up here</a>
         </div>
+        <a href="index.html" class="back-home">← Back to Home</a>
     </div>
 
     <script>

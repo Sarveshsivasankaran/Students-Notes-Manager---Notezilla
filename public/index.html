@@ -28,6 +28,10 @@
             box-sizing: border-box;
         }
 
+        html {
+            scroll-behavior: smooth;
+        }
+
         body {
             font-family: 'Outfit', sans-serif;
             background-color: var(--dark);
@@ -447,6 +451,74 @@
             }
         }
 
+        @media (max-width: 640px) {
+            nav {
+                padding: 12px 16px;
+                flex-direction: column;
+                gap: 12px;
+            }
+
+            .nav-links {
+                gap: 14px;
+                flex-wrap: wrap;
+                justify-content: center;
+                width: 100%;
+            }
+
+            .hero,
+            .features,
+            .creators,
+            footer {
+                padding: 36px 20px;
+            }
+
+            .hero {
+                gap: 32px;
+            }
+
+            .hero h1 {
+                font-size: 36px;
+            }
+
+            .hero p {
+                font-size: 16px;
+                margin-bottom: 28px;
+            }
+
+            .hero-actions .btn-primary {
+                display: inline-block;
+                padding: 15px 32px !important;
+                font-size: 16px !important;
+            }
+
+            .feature-card {
+                padding: 28px 22px;
+            }
+
+            .section-title {
+                font-size: 30px;
+                margin-bottom: 32px;
+            }
+
+            .creators-section {
+                width: 100%;
+                max-width: 340px;
+                padding: 32px 24px;
+            }
+
+            .chatbot-container {
+                right: 16px;
+                bottom: 16px;
+            }
+        }
+
+        a:focus-visible,
+        button:focus-visible,
+        input:focus-visible {
+            outline: 2px solid var(--primary-light);
+            outline-offset: 2px;
+        }
+
         /* Chatbot Base */
         .chatbot-container {
             position: fixed;
@@ -715,7 +787,8 @@
 
         @media (max-width: 480px) {
             .chatbot-window {
-                width: 300px;
+                width: calc(100vw - 32px);
+                height: min(440px, calc(100dvh - 110px));
             }
         }
 
@@ -856,11 +929,11 @@
     <nav>
         <a href="index.html" class="logo">
             <img src="/images/notezilla-logo.png" alt="Notezilla"
-                style="width: 160px; height:100px; filter: brightness(0) invert(1);">
+                style="height: 44px; width: auto; filter: brightness(0) invert(1);">
         </a>
         <div class="nav-links">
             <a href="#features">Features</a>
-            <a href="#about">About</a>
+            <a href="#stats-section">Live Stats</a>
             <a href="#creators">Creators</a>
             <a href="login.html" class="btn-primary">Get Started</a>
         </div>
@@ -878,7 +951,7 @@
             </div>
         </div>
         <div class="hero-visual">
-            <img src="/images/Hero_section_image.png" style="width:auto; height:350px;" alt="Notes" class="hero-image">
+            <img src="/images/Hero_section_image.png" alt="Notezilla study preview" class="hero-image">
         </div>
     </header>
 
@@ -1042,6 +1115,7 @@
     </div>
 
     <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+    <script src="/dsa-content-formatter.js"></script>
     <script>
         // Live counters backed by the website database, Drive repository and Socket.IO presence.
         (function() {
@@ -1126,10 +1200,15 @@
         const user = localStorage.getItem('user');
         const token = localStorage.getItem('token');
         if (user && token) {
-            const userData = JSON.parse(user);
-            if (userData.role === 'student') window.location.href = 'student-dashboard.html';
-            else if (userData.role === 'staff') window.location.href = 'staff-upload.html';
-            else if (userData.role === 'admin') window.location.href = 'admin.html';
+            try {
+                const userData = JSON.parse(user);
+                if (userData.role === 'student') window.location.href = 'student-dashboard.html';
+                else if (userData.role === 'staff') window.location.href = 'staff-upload.html';
+                else if (userData.role === 'admin') window.location.href = 'admin.html';
+            } catch (_) {
+                localStorage.removeItem('user');
+                localStorage.removeItem('token');
+            }
         }
 
         // Chatbot logic
@@ -1187,7 +1266,10 @@
 
         async function handleSendMessage() {
             const message = chatInput.value.trim();
-            if (message === '') return;
+            if (message === '' || chatSend.disabled) return;
+
+            chatSend.disabled = true;
+            chatInput.disabled = true;
 
             // Add user message
             const userMsgEl = document.createElement('div');
@@ -1205,20 +1287,27 @@
             chatBody.appendChild(typingEl);
             chatBody.scrollTop = chatBody.scrollHeight;
 
-            // Call local Ollama assistant API
-            const responseText = await getAadhiResponse(message);
+            try {
+                const responseText = await getAadhiResponse(message);
 
-            // Remove typing indicator and show actual response
-            if (chatBody.contains(typingEl)) {
-                chatBody.removeChild(typingEl);
+                if (chatBody.contains(typingEl)) {
+                    chatBody.removeChild(typingEl);
+                }
+
+                const botMsgEl = document.createElement('div');
+                botMsgEl.className = 'chat-msg bot';
+                if (window.NotezillaDsaContentFormatter?.toSafeHtml) {
+                    botMsgEl.innerHTML = window.NotezillaDsaContentFormatter.toSafeHtml(responseText);
+                } else {
+                    botMsgEl.textContent = responseText;
+                }
+                chatBody.appendChild(botMsgEl);
+                chatBody.scrollTop = chatBody.scrollHeight;
+            } finally {
+                chatSend.disabled = false;
+                chatInput.disabled = false;
+                chatInput.focus();
             }
-
-            const botMsgEl = document.createElement('div');
-            botMsgEl.className = 'chat-msg bot';
-            // Simple newline mapping to HTML breaks
-            botMsgEl.innerHTML = responseText.replace(/\n/g, '<br>');
-            chatBody.appendChild(botMsgEl);
-            chatBody.scrollTop = chatBody.scrollHeight;
         }
 
         chatSend.addEventListener('click', handleSendMessage);

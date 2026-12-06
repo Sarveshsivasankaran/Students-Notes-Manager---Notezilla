@@ -221,7 +221,7 @@
         <nav class="navbar">
             <a href="index.html" class="logo">
                 <img src="/images/notezilla-logo.png" alt="Notezilla"
-                    style="height:90px; vertical-align: middle; margin-right: 10px; filter: brightness(0) invert(1);">
+                    style="height:40px; width:auto; vertical-align: middle; margin-right: 10px; filter: brightness(0) invert(1);">
                 Notezilla Admin
             </a>
             <button class="btn btn-reject" onclick="logout()">Logout</button>
@@ -244,10 +244,24 @@
         let currentView = 'staff';
         const token = localStorage.getItem('token');
 
+        function escapeHtml(value = '') {
+            return String(value).replace(/[&<>"']/g, char => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[char]));
+        }
+
         window.addEventListener('load', () => {
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
-            if (user.role !== 'admin') {
-                alert('Access Denied');
+            let user = {};
+            try {
+                user = JSON.parse(localStorage.getItem('user') || '{}');
+            } catch (_) {
+                user = {};
+            }
+            if (!token || user.role !== 'admin') {
                 window.location.href = 'login.html';
                 return;
             }
@@ -278,13 +292,13 @@
                     content.innerHTML = data.data.map(s => `
                         <div class="item-card">
                             <div class="item-info">
-                                <h3>${s.name}</h3>
-                                <p>${s.email} · Department: ${s.department || 'Not set'}</p>
+                                <h3>${escapeHtml(s.name)}</h3>
+                                <p>${escapeHtml(s.email)} · Department: ${escapeHtml(s.department || 'Not set')}</p>
                                 <p style="font-size: 11px; margin-top: 4px;">Requested on: ${new Date(s.created_at).toLocaleDateString()}</p>
                             </div>
                             <div class="actions">
-                                <button class="btn btn-approve" onclick="approveStaff('${s.id}')">Approve</button>
-                                <button class="btn btn-reject" onclick="rejectStaff('${s.id}')">Remove</button>
+                                <button class="btn btn-approve" onclick="approveStaff('${escapeHtml(s.id)}')">Approve</button>
+                                <button class="btn btn-reject" onclick="rejectStaff('${escapeHtml(s.id)}')">Remove</button>
                             </div>
                         </div>
                     `).join('');
@@ -310,14 +324,14 @@
                     content.innerHTML = data.data.map(n => `
                         <div class="item-card">
                             <div class="item-info">
-                                <h3>${n.title}</h3>
-                                <p>${n.type} · Subject: ${n.subject}</p>
-                                <p style="font-size: 12px; color: var(--primary);">Faculty: ${n.faculty}</p>
+                                <h3>${escapeHtml(n.title)}</h3>
+                                <p>${escapeHtml(n.type)} · Subject: ${escapeHtml(n.subject)}</p>
+                                <p style="font-size: 12px; color: var(--primary);">Faculty: ${escapeHtml(n.faculty)}</p>
                             </div>
                             <div class="actions">
-                                <button class="btn btn-view" onclick="window.open('${n.fileUrl}', '_blank')">Preview</button>
-                                <button class="btn btn-approve" onclick="verifyNote('${n.id}')">Verify</button>
-                                <button class="btn btn-reject" onclick="rejectNote('${n.id}')">Remove</button>
+                                <button class="btn btn-view" onclick="window.open('${escapeHtml(n.fileUrl)}', '_blank')">Preview</button>
+                                <button class="btn btn-approve" onclick="verifyNote('${escapeHtml(n.id)}')">Verify</button>
+                                <button class="btn btn-reject" onclick="rejectNote('${escapeHtml(n.id)}')">Remove</button>
                             </div>
                         </div>
                     `).join('');
@@ -387,14 +401,14 @@
 
                 if (data.data && data.data.length > 0) {
                     content.innerHTML = data.data.map(n => `
-                        <div class="item-card" style="cursor: pointer;" onclick="openAdminNoteDetail('${n.noteId}')">
+                        <div class="item-card" style="cursor: pointer;" onclick="openAdminNoteDetail('${escapeHtml(n.noteId)}')">
                             <div class="item-info">
-                                <h3>${n.title}</h3>
-                                <p>${n.type} · Subject: ${n.subject || 'N/A'}</p>
+                                <h3>${escapeHtml(n.title)}</h3>
+                                <p>${escapeHtml(n.type)} · Subject: ${escapeHtml(n.subject || 'N/A')}</p>
                             </div>
                             <div class="actions" onclick="event.stopPropagation()">
-                                <button class="btn btn-view" onclick="window.open('${n.fileUrl}', '_blank')">Preview</button>
-                                <button class="btn btn-reject" onclick="removeAdminBookmark('${n.noteId}')">Remove</button>
+                                <button class="btn btn-view" onclick="window.open('${escapeHtml(n.fileUrl)}', '_blank')">Preview</button>
+                                <button class="btn btn-reject" onclick="removeAdminBookmark('${escapeHtml(n.noteId)}')">Remove</button>
                             </div>
                         </div>
                     `).join('');
