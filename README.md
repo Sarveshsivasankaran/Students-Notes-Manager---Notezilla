@@ -242,7 +242,7 @@ Real Chromium renders captured from the running Notezilla application:
 - **AI & Speech Providers**: Shadow OpenAI-compatible API (`shadow-qwen`), OpenRouter (`meta-llama/llama-3.1-8b-instruct`), Google Gemini (`gemini-2.5-flash-lite` / `gemini-2.5-flash`), Groq / OpenAI Whisper transcription
 - **Document Processing**: `pdf-parse`, `mammoth`, `officeparser`, `tesseract.js`, `pdf-lib`
 - **Code Execution Sandbox**: Wandbox API proxy (`compiler-service.js`)
-- **Deployment**: Static frontend built to `.dist` for Vercel; Node/Express + Socket.IO server targeting Railway with persistent volume storage (`data/timetables/`)
+- **Deployment**: Full-stack **Vercel** deployment (`.dist` static CDN frontend + `api/index.js` Express 5 Vercel Function on Fluid Compute) backed by Supabase PostgreSQL
 
 ---
 
@@ -342,10 +342,12 @@ npm run check:compiler
 
 ```text
 .
+|-- api/
+|   `-- index.js                   # Vercel serverless Express entrypoint exporting server.js app
 |-- ai-service.js                  # Shadow API -> OpenRouter -> Gemini chain, Whisper & lecture AI
 |-- compiler-service.js            # Wandbox sandbox code runner for Daily DSA
 |-- curriculum-utils.js            # Multi-stream curriculum lookup & syllabus enrichment
-|-- deployment-config.js           # Vercel / Railway CORS origins
+|-- deployment-config.js           # Origin and Vercel preview/production CORS configuration
 |-- document-text-utils.js         # Server-side PDF, DOCX, PPTX, spreadsheet & OCR extraction
 |-- faculty-timetable-utils.js     # Structured faculty free-hours & live availability helper
 |-- server.js                      # Express 5 API, RBAC, Drive tree, analytics & Socket server
@@ -376,7 +378,7 @@ npm run check:compiler
 |-- UPDATED_SCHEMA.sql             # Current Supabase database schema
 |-- FACULTY_PROFILE_MIGRATION.sql  # Incremental faculty-profile schema migration
 |-- SUPABASE_SETUP.md              # Database setup instructions
-|-- DEPLOYMENT.md                  # Vercel + Railway production deployment guide
+|-- DEPLOYMENT.md                  # Unified Vercel + Supabase production deployment guide
 `-- package.json                   # Dependencies and npm scripts
 ```
 

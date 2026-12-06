@@ -1,72 +1,54 @@
-# Vercel frontend + Railway backend
+# Deploying Notezilla on Vercel + Supabase
 
-This repository is configured to deploy the static files in `public/` to Vercel and the persistent Express/Socket.IO application to Railway.
+Notezilla deploys as a unified full-stack application on **Vercel** backed by **Supabase PostgreSQL**:
 
-## 1. Deploy the backend to Railway
+- **Frontend CDN (`outputDirectory: ".dist"`)**: Built from `public/` by `scripts/build-frontend.js` (`npm run build`), validating every HTML, CSS, script, audio, and image asset path with Linux case-sensitivity.
+- **Backend API (`api/index.js` -> `server.js`)**: Runs Express 5 on **Vercel Functions with Fluid Compute** (`maxDuration: 300`, `fluid: true`), serving all `/api/*` endpoints from the same origin with zero CORS mismatch.
+- **Persistence (`Supabase`)**: Users, notes, bookmarks, ratings, tasks, planner slots, analytics, DSA state, class recordings, course enrollments, and user timetables persist cleanly in Supabase (`TIMETABLE_DIR=/tmp/timetables` used only as local cache when running serverless).
 
-1. Create a Railway project from this GitHub repository.
-2. Railway will read `railway.json`, install production dependencies, start the service with `npm start`, and check `/api/health`.
-3. Add the following Railway variables:
+## 1. Required Vercel Environment Variables
 
-   ```env
-   NODE_ENV=production
-   SUPABASE_URL=https://your-project.supabase.co
-   SUPABASE_ANON_KEY=your-supabase-anon-key
-   JWT_SECRET=replace-with-a-long-random-secret
-   GEMINI_API_KEY=your-key-if-used
-   OPENROUTER_API_KEY=your-key-if-used
-   OPENROUTER_MODEL=meta-llama/llama-3.1-8b-instruct
-   GOOGLE_DRIVE_ROOT_FOLDER_ID=your-folder-id
-   FRONTEND_URL=https://your-project.vercel.app
-   CORS_ORIGINS=https://your-custom-domain.example
-   TIMETABLE_DIR=/app/data/timetables
-   ```
+Set these variables in **Vercel Project Settings → Environment Variables** for Production and Preview:
 
-   `CORS_ORIGINS` is optional and accepts a comma-separated list. Put the primary Vercel URL in `FRONTEND_URL`; add custom domains or specific preview URLs to `CORS_ORIGINS`.
+```env
+NODE_ENV=production
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your-supabase-anon-key
+JWT_SECRET=replace-with-a-long-random-secret
+GOOGLE_DRIVE_ROOT_FOLDER_ID=your-google-drive-root-folder-id
+SHADOW_API_BASE_URL=https://your-shadow-api.example.com/v1
+SHADOW_API_MODEL=shadow-qwen
+SHADOW_API_KEY=your-shadow-api-key
+OPENROUTER_API_KEY=your-openrouter-api-key
+OPENROUTER_MODEL=meta-llama/llama-3.1-8b-instruct
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_TIMETABLE_MODEL=gemini-2.5-flash
+FACULTY_TIMEZONE=Asia/Kolkata
+WANDBOX_API_URL=https://wandbox.org/api
+WANDBOX_TIMEOUT_MS=45000
+WANDBOX_MAX_RETRIES=2
+VERCEL_SUPPORT_LARGE_FUNCTIONS=1
+FRONTEND_URL=https://notezilla-ai.vercel.app
+```
 
-4. Add a Railway volume mounted at `/app/data/timetables`. Without a volume, uploaded timetable images are lost when Railway replaces the container.
-5. Generate a public Railway domain and confirm:
+> `VERCEL_SUPPORT_LARGE_FUNCTIONS=1` enables up to 5 GB uncompressed bundles under Fluid Compute for document parsers (`googleapis`, `officeparser`, `pdf-parse`, `tesseract.js`).
 
-   ```text
-   https://your-service.up.railway.app/api/health
-   ```
+## 2. Optional Split-Origin Hosting
 
-Do not manually set `PORT`; Railway supplies it automatically.
+If you ever host the Express backend (`npm start` / `server.js`) on an external Always-On Node host (such as Render or Fly.io) instead of Vercel Functions, set `BACKEND_URL=https://your-backend.example.com` in Vercel Environment Variables so `scripts/build-frontend.js` injects it into `.dist/runtime-config.js`.
 
-## 2. Deploy the frontend to Vercel
+## 3. Local Development & Preview
 
-1. Import the same GitHub repository into Vercel.
-2. Set the framework preset to **Other**. The committed `vercel.json` runs `npm run build` and publishes `.dist`.
-3. Add this Vercel environment variable for Production and Preview when connecting to a separate Railway backend (if omitted, the build warns and falls back to same-origin `/api` routes):
-
-   ```env
-   RAILWAY_BACKEND_URL=https://your-service.up.railway.app
-   ```
-
-4. Deploy. The build copies `public/` into `.dist`, injects the Railway URL into `runtime-config.js`, and validates local image, stylesheet, script, audio, and page paths with Linux-compatible filename casing.
-5. Copy the final Vercel production URL into Railway's `FRONTEND_URL`, then redeploy Railway once so REST and Socket.IO CORS use the exact frontend origin.
-
-## 3. Verify the production connection
-
-- Open the Vercel landing page and confirm images and creator photos load.
-- Open browser developer tools and confirm `/api/public/stats` is requested from the Railway domain.
-- Sign in and confirm the dashboard establishes a Socket.IO connection to Railway.
-- Run a Daily DSA sample and upload a timetable image.
-- Redeploy Railway and confirm the timetable remains available, proving the volume is mounted correctly.
-
-## Local development
-
-`public/runtime-config.js` falls back to the current origin when no Railway URL has been injected, so the existing local workflow remains unchanged:
+`public/runtime-config.js` defaults to same-origin `/api` cleanly:
 
 ```bash
 npm install
 npm run dev
 ```
 
-To test the static Vercel output locally:
+To test the built static output locally:
 
 ```bash
-$env:RAILWAY_BACKEND_URL="https://your-service.up.railway.app"
 npm run build
 npm run preview
 ```

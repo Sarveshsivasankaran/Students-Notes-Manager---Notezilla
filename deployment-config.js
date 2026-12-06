@@ -2,6 +2,8 @@ const normalizeOrigin = (value) => String(value || '').trim().replace(/\/$/, '')
 
 const configuredOrigins = [
     process.env.FRONTEND_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
     ...(process.env.CORS_ORIGINS || '').split(',')
 ]
     .map(normalizeOrigin)
@@ -18,7 +20,14 @@ const isAllowedOrigin = (origin) => {
         return process.env.NODE_ENV !== 'production';
     }
 
-    return allowedOrigins.includes(normalized);
+    if (allowedOrigins.includes(normalized)) return true;
+
+    // Allow Vercel preview deployments belonging to this project
+    if (/^https:\/\/students-notes-manager-notezilla(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(normalized)) {
+        return true;
+    }
+
+    return false;
 };
 
 const corsOrigin = (origin, callback) => {

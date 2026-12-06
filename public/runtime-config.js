@@ -1,7 +1,7 @@
 (function configureNotezillaRuntime(window) {
     'use strict';
 
-    const configuredBackendUrl = '__NOTEZILLA_RAILWAY_BACKEND_URL__';
+    const configuredBackendUrl = '__NOTEZILLA_BACKEND_URL__';
     const hasConfiguredBackend = configuredBackendUrl
         && !configuredBackendUrl.startsWith('__NOTEZILLA_');
     const backendUrl = hasConfiguredBackend
@@ -22,7 +22,7 @@
     });
 
     // Existing screens use root-relative /api URLs. Keep those calls working
-    // locally while routing them to Railway in the Vercel static build.
+    // on same-origin deployments while supporting an external BACKEND_URL if set.
     if (backendUrl && typeof window.fetch === 'function') {
         const nativeFetch = window.fetch.bind(window);
         window.fetch = (resource, options) => {

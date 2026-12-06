@@ -10,7 +10,6 @@ const runtimeConfigDist = path.join(projectRoot, '.dist', 'runtime-config.js');
 function runBuild(envOverrides = {}) {
     const cleanEnv = { ...process.env };
     delete cleanEnv.VERCEL;
-    delete cleanEnv.RAILWAY_BACKEND_URL;
     delete cleanEnv.BACKEND_URL;
     delete cleanEnv.API_BASE_URL;
     delete cleanEnv.API_URL;
@@ -24,26 +23,26 @@ function runBuild(envOverrides = {}) {
     });
 }
 
-// 1. VERCEL=1 with no RAILWAY_BACKEND_URL should warn and still succeed with same-origin fallback
+// 1. VERCEL=1 with no BACKEND_URL builds cleanly using same-origin /api
 const noUrlOut = runBuild({ VERCEL: '1' });
 assert(noUrlOut.includes('Static frontend built in .dist'), 'Expected .dist build success output');
-assert(noUrlOut.includes('same-origin local fallback'), 'Expected same-origin fallback log');
+assert(noUrlOut.includes('Backend origin: same-origin (/api)'), 'Expected same-origin fallback log');
 const fallbackRuntime = fs.readFileSync(runtimeConfigDist, 'utf8');
-assert(fallbackRuntime.includes('__NOTEZILLA_RAILWAY_BACKEND_URL__'), 'Expected fallback placeholder in runtime-config.js');
+assert(fallbackRuntime.includes('__NOTEZILLA_BACKEND_URL__'), 'Expected fallback placeholder in runtime-config.js');
 
 // 2. VERCEL=1 with bare hostname injects https:// and strips trailing slash
-const withHostOut = runBuild({ VERCEL: '1', RAILWAY_BACKEND_URL: 'notezilla-api.up.railway.app/' });
-assert(withHostOut.includes('Railway backend: https://notezilla-api.up.railway.app'));
+const withHostOut = runBuild({ VERCEL: '1', BACKEND_URL: 'api.notezilla.example.com/' });
+assert(withHostOut.includes('Backend origin: https://api.notezilla.example.com'));
 const injectedRuntime = fs.readFileSync(runtimeConfigDist, 'utf8');
-assert(injectedRuntime.includes('https://notezilla-api.up.railway.app'));
+assert(injectedRuntime.includes('https://api.notezilla.example.com'));
 
 // 3. Invalid insecure public HTTP backend URL still rejects loudly
 assert.throws(
-    () => runBuild({ VERCEL: '1', RAILWAY_BACKEND_URL: 'http://example.com' }),
-    /RAILWAY_BACKEND_URL must be a public HTTPS URL/
+    () => runBuild({ VERCEL: '1', BACKEND_URL: 'http://example.com' }),
+    /BACKEND_URL must be a public HTTPS URL/
 );
 
 // Restore clean default .dist build
 runBuild();
 
-console.log('Frontend build and Vercel fallback tests passed.');
+console.log('Frontend build and Vercel same-origin tests passed.');

@@ -5,9 +5,8 @@ const projectRoot = path.resolve(__dirname, '..');
 const sourceDir = path.join(projectRoot, 'public');
 const outputDir = path.join(projectRoot, '.dist');
 const runtimeConfigPath = path.join(outputDir, 'runtime-config.js');
-const placeholder = '__NOTEZILLA_RAILWAY_BACKEND_URL__';
+const placeholder = '__NOTEZILLA_BACKEND_URL__';
 const rawBackendEnv = [
-    process.env.RAILWAY_BACKEND_URL,
     process.env.BACKEND_URL,
     process.env.API_BASE_URL,
     process.env.API_URL
@@ -22,18 +21,10 @@ if (backendUrl && !/^https?:\/\//i.test(backendUrl)) {
     backendUrl = `${scheme}${backendUrl}`;
 }
 
-if (process.env.VERCEL && !backendUrl) {
-    console.warn(
-        'Warning: RAILWAY_BACKEND_URL is not set in Vercel environment variables. ' +
-        'Continuing static build with same-origin /api fallback. Set RAILWAY_BACKEND_URL in Vercel ' +
-        'Project Settings when using a separate Railway backend.'
-    );
-}
-
 if (backendUrl
     && !/^https:\/\//i.test(backendUrl)
     && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(backendUrl)) {
-    throw new Error('RAILWAY_BACKEND_URL must be a public HTTPS URL (or localhost for testing).');
+    throw new Error('BACKEND_URL must be a public HTTPS URL (or localhost for testing).');
 }
 
 fs.rmSync(outputDir, { recursive: true, force: true });
@@ -108,4 +99,4 @@ if (missingReferences.length > 0) {
 }
 
 console.log(`Static frontend built in .dist (${webFiles.length} HTML/CSS files validated).`);
-console.log(backendUrl ? `Railway backend: ${backendUrl}` : 'Railway backend: same-origin local fallback');
+console.log(backendUrl ? `Backend origin: ${backendUrl}` : 'Backend origin: same-origin (/api)');

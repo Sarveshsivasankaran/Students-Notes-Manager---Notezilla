@@ -2,7 +2,9 @@
 const socket = typeof io === 'function'
     ? io(window.NotezillaRuntime.socketUrl, {
         transports: ['websocket', 'polling'],
-        withCredentials: true
+        withCredentials: true,
+        reconnectionAttempts: 2,
+        timeout: 3500
     })
     : null;
 

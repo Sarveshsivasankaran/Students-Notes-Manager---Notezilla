@@ -625,7 +625,9 @@ app.get('/api/auth/verify', authenticateToken, async (req, res) => {
 
 const TIMETABLE_DIR = process.env.TIMETABLE_DIR
     ? path.resolve(process.env.TIMETABLE_DIR)
-    : path.join(__dirname, 'data', 'timetables');
+    : (process.env.VERCEL
+        ? path.join('/tmp', 'notezilla-timetables')
+        : path.join(__dirname, 'data', 'timetables'));
 const TIMETABLE_TYPES = {
     png: 'image/png',
     jpg: 'image/jpeg',
@@ -634,16 +636,53 @@ const TIMETABLE_TYPES = {
 
 const getTimetableUserKey = (userId) => String(userId).replace(/[^a-zA-Z0-9-]/g, '');
 
+async function getUserTopicMeta(userId, metaKey) {
+    if (!userId) return null;
+    try {
+        const { data, error } = await supabase
+            .from('dsa_user_progress')
+            .select('topic_status')
+            .eq('user_id', userId)
+            .maybeSingle();
+        if (!error && data && data.topic_status && typeof data.topic_status === 'object') {
+            return data.topic_status[metaKey] ?? null;
+        }
+    } catch (_) {}
+    return null;
+}
+
+async function setUserTopicMeta(userId, metaKey, value) {
+    const progress = await getOrCreateDsaProgress(userId, 'python');
+    const topicStatus = (progress.topic_status && typeof progress.topic_status === 'object')
+        ? { ...progress.topic_status }
+        : {};
+    topicStatus[metaKey] = value;
+    const { error } = await supabase
+        .from('dsa_user_progress')
+        .update({ topic_status: topicStatus, updated_at: new Date().toISOString() })
+        .eq('id', progress.id);
+    if (error) throw error;
+    return value;
+}
+
 async function findTimetableFile(userId) {
     const userKey = getTimetableUserKey(userId);
     for (const [extension, mime] of Object.entries(TIMETABLE_TYPES)) {
         const filePath = path.join(TIMETABLE_DIR, `${userKey}.${extension}`);
         try {
             const [buffer, stats] = await Promise.all([fsp.readFile(filePath), fsp.stat(filePath)]);
-            return { filePath, buffer, mime, updatedAt: stats.mtime.toISOString() };
+            return {
+                imageUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+                updatedAt: stats.mtime.toISOString()
+            };
         } catch (error) {
             if (error.code !== 'ENOENT') throw error;
         }
+    }
+
+    const stored = await getUserTopicMeta(userId, '_timetable');
+    if (stored && stored.imageUrl) {
+        return { imageUrl: stored.imageUrl, updatedAt: stored.updatedAt || null };
     }
     return null;
 }
@@ -658,7 +697,7 @@ app.get('/api/user/timetable', authenticateToken, async (req, res) => {
         res.json({
             success: true,
             data: {
-                imageUrl: `data:${current.mime};base64,${current.buffer.toString('base64')}`,
+                imageUrl: current.imageUrl,
                 updatedAt: current.updatedAt
             }
         });
@@ -674,8 +713,14 @@ app.get('/api/user/timetable', authenticateToken, async (req, res) => {
 app.post('/api/user/timetable', authenticateToken, upload.single('timetable'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ success: false, message: 'Choose a timetable image first' });
-        if (req.file.size > 5 * 1024 * 1024) {
-            return res.status(413).json({ success: false, message: 'Timetable image must be 5 MB or smaller' });
+        const maxTimetableBytes = process.env.VERCEL ? 4 * 1024 * 1024 : 5 * 1024 * 1024;
+        if (req.file.size > maxTimetableBytes) {
+            return res.status(413).json({
+                success: false,
+                message: process.env.VERCEL
+                    ? 'Timetable image must be 4 MB or smaller'
+                    : 'Timetable image must be 5 MB or smaller'
+            });
         }
 
         const { default: imageType } = await import('image-type');
@@ -684,24 +729,32 @@ app.post('/api/user/timetable', authenticateToken, upload.single('timetable'), a
             return res.status(415).json({ success: false, message: 'Upload a valid PNG, JPG or WebP image' });
         }
 
-        await fsp.mkdir(TIMETABLE_DIR, { recursive: true });
-        const userKey = getTimetableUserKey(req.userId);
-        await Promise.all(Object.keys(TIMETABLE_TYPES).map(async extension => {
-            try {
-                await fsp.unlink(path.join(TIMETABLE_DIR, `${userKey}.${extension}`));
-            } catch (error) {
-                if (error.code !== 'ENOENT') throw error;
-            }
-        }));
+        const imageUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
+        const updatedAt = new Date().toISOString();
 
-        const extension = detected.ext === 'jpeg' ? 'jpg' : detected.ext;
-        await fsp.writeFile(path.join(TIMETABLE_DIR, `${userKey}.${extension}`), req.file.buffer);
+        // Persist in Supabase so uploads survive stateless serverless restarts
+        await setUserTopicMeta(req.userId, '_timetable', { imageUrl, updatedAt });
+
+        try {
+            await fsp.mkdir(TIMETABLE_DIR, { recursive: true });
+            const userKey = getTimetableUserKey(req.userId);
+            await Promise.all(Object.keys(TIMETABLE_TYPES).map(async extension => {
+                try {
+                    await fsp.unlink(path.join(TIMETABLE_DIR, `${userKey}.${extension}`));
+                } catch (error) {
+                    if (error.code !== 'ENOENT') throw error;
+                }
+            }));
+
+            const extension = detected.ext === 'jpeg' ? 'jpg' : detected.ext;
+            await fsp.writeFile(path.join(TIMETABLE_DIR, `${userKey}.${extension}`), req.file.buffer);
+        } catch (fsErr) {
+            console.warn('Local timetable cache skipped:', fsErr.message);
+        }
+
         res.json({
             success: true,
-            data: {
-                imageUrl: `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`,
-                updatedAt: new Date().toISOString()
-            }
+            data: { imageUrl, updatedAt }
         });
     } catch (error) {
         console.error('Timetable upload error:', error);
@@ -1911,7 +1964,9 @@ app.get('/api/curriculum/streams', (req, res) => {
     }
 });
 
-const ENROLLMENT_FILE = path.join(__dirname, 'data', 'course-enrollments.json');
+const ENROLLMENT_FILE = process.env.VERCEL
+    ? path.join('/tmp', 'notezilla-course-enrollments.json')
+    : path.join(__dirname, 'data', 'course-enrollments.json');
 
 async function readLocalEnrollmentsMap() {
     try {
@@ -1938,6 +1993,13 @@ async function getStudentEnrolledIds(studentId) {
             .eq('student_id', studentId);
         if (!error && Array.isArray(data)) {
             return new Set(data.map(row => String(row.subject_id)));
+        }
+    } catch (_) {}
+
+    try {
+        const storedIds = await getUserTopicMeta(studentId, '_enrolled_courses');
+        if (Array.isArray(storedIds)) {
+            return new Set(storedIds.map(String));
         }
     } catch (_) {}
 
@@ -1976,6 +2038,21 @@ async function toggleStudentEnrollment(studentId, subject) {
             if (insError) throw insError;
             return true;
         }
+    } catch (_) {}
+
+    try {
+        const stored = await getUserTopicMeta(studentId, '_enrolled_courses');
+        const current = new Set(Array.isArray(stored) ? stored.map(String) : []);
+        let isEnrolled;
+        if (current.has(String(subject.id))) {
+            current.delete(String(subject.id));
+            isEnrolled = false;
+        } else {
+            current.add(String(subject.id));
+            isEnrolled = true;
+        }
+        await setUserTopicMeta(studentId, '_enrolled_courses', [...current]);
+        return isEnrolled;
     } catch (_) {}
 
     const map = await readLocalEnrollmentsMap();
@@ -4634,7 +4711,7 @@ app.post('/api/dsa/preference', authenticateToken, async (req, res) => {
         const languageChanged = progress.preferred_language !== language;
         if (languageChanged) {
             Object.keys(topicStatus).forEach(key => {
-                if (key === '_metadata' || !topicStatus[key] || typeof topicStatus[key] !== 'object') return;
+                if (key.startsWith('_') || !topicStatus[key] || typeof topicStatus[key] !== 'object') return;
                 delete topicStatus[key].custom_content;
             });
         }
@@ -4814,8 +4891,9 @@ app.use((err, req, res, next) => {
 // ==================== SERVER STARTUP ====================
 
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-    console.log(`
+if (require.main === module) {
+    server.listen(PORT, () => {
+        console.log(`
     ╔════════════════════════════════════════╗
     ║  📝 Notezilla Server                   ║
     ║  Port: ${PORT}                             
@@ -4823,4 +4901,7 @@ server.listen(PORT, () => {
     ║  Status: ✅ Running                    ║
     ╚════════════════════════════════════════╝
     `);
-});
+    });
+}
+
+module.exports = { app, server };
