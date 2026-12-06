@@ -6,10 +6,28 @@ const sourceDir = path.join(projectRoot, 'public');
 const outputDir = path.join(projectRoot, '.dist');
 const runtimeConfigPath = path.join(outputDir, 'runtime-config.js');
 const placeholder = '__NOTEZILLA_RAILWAY_BACKEND_URL__';
-const backendUrl = String(process.env.RAILWAY_BACKEND_URL || '').trim().replace(/\/+$/, '');
+const rawBackendEnv = [
+    process.env.RAILWAY_BACKEND_URL,
+    process.env.BACKEND_URL,
+    process.env.API_BASE_URL,
+    process.env.API_URL
+].find((val) => {
+    const cleaned = String(val || '').trim();
+    return Boolean(cleaned) && !/^(?:undefined|null|none)$/i.test(cleaned);
+}) || '';
+
+let backendUrl = String(rawBackendEnv).trim().replace(/\/+$/, '');
+if (backendUrl && !/^https?:\/\//i.test(backendUrl)) {
+    const scheme = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(backendUrl) ? 'http://' : 'https://';
+    backendUrl = `${scheme}${backendUrl}`;
+}
 
 if (process.env.VERCEL && !backendUrl) {
-    throw new Error('RAILWAY_BACKEND_URL must be set in the Vercel project environment variables.');
+    console.warn(
+        'Warning: RAILWAY_BACKEND_URL is not set in Vercel environment variables. ' +
+        'Continuing static build with same-origin /api fallback. Set RAILWAY_BACKEND_URL in Vercel ' +
+        'Project Settings when using a separate Railway backend.'
+    );
 }
 
 if (backendUrl

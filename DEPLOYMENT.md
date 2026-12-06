@@ -15,7 +15,7 @@ This repository is configured to deploy the static files in `public/` to Vercel 
    JWT_SECRET=replace-with-a-long-random-secret
    GEMINI_API_KEY=your-key-if-used
    OPENROUTER_API_KEY=your-key-if-used
-   OPENROUTER_MODEL=meta-llama/llama-3-8b-instruct:free
+   OPENROUTER_MODEL=meta-llama/llama-3.1-8b-instruct
    GOOGLE_DRIVE_ROOT_FOLDER_ID=your-folder-id
    FRONTEND_URL=https://your-project.vercel.app
    CORS_ORIGINS=https://your-custom-domain.example
@@ -37,7 +37,7 @@ Do not manually set `PORT`; Railway supplies it automatically.
 
 1. Import the same GitHub repository into Vercel.
 2. Set the framework preset to **Other**. The committed `vercel.json` runs `npm run build` and publishes `.dist`.
-3. Add this Vercel environment variable for Production and Preview:
+3. Add this Vercel environment variable for Production and Preview when connecting to a separate Railway backend (if omitted, the build warns and falls back to same-origin `/api` routes):
 
    ```env
    RAILWAY_BACKEND_URL=https://your-service.up.railway.app
